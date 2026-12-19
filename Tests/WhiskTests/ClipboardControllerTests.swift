@@ -857,6 +857,28 @@ import Testing
         #expect(store.stored.map(\.payload) == [.text("kept")])
     }
 
+    @Test func recent_app_order_is_unique_and_survives_filtering_and_recapture() {
+        let store = InMemoryHistoryStore()
+        store.stored = [
+            anItem(.text("newest"), from: "Zulu"),
+            anItem(.text("second"), from: "Alpha", pinned: true),
+            anItem(.text("third"), from: "Zulu", pinned: true),
+            anItem(.text("fourth"), from: "Bravo", pinned: true),
+            anItem(.text("fifth"), from: "Delta", pinned: true),
+        ]
+        let board = ScriptedPasteboard()
+        let spy = StateSpy()
+        let controller = ClipboardController(
+            pasteboard: board, store: store, clock: FakeClock(), present: spy.record)
+        #expect(spy.last.filters.apps.map(\.label) == ["Zulu", "Alpha", "Bravo", "Delta"])
+        controller.toggleCategoryFilter(pinnedChipID)
+        #expect(spy.last.filters.apps.map(\.label) == ["Zulu", "Alpha", "Bravo", "Delta"])
+        controller.toggleCategoryFilter(pinnedChipID)
+        board.pendingSnapshots = [PasteboardSnapshot(payload: .text("newest"), source: SourceApp(name: "Delta"))]
+        controller.pollTick()
+        #expect(spy.last.filters.apps.map(\.label) == ["Delta", "Alpha", "Zulu", "Bravo"])
+    }
+
     @Test func an_app_chip_takes_its_bundle_id_from_whichever_item_carries_one() {
         let store = InMemoryHistoryStore()
         store.stored = [

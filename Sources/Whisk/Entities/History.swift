@@ -19,7 +19,7 @@ struct History: Equatable {
     ) -> History {
         var next = self
         if let index = next.items.firstIndex(where: { $0.payload == payload }) {
-            let refreshed = next.items.remove(at: index).copied(at: date)
+            let refreshed = next.items.remove(at: index).copied(at: date, from: source)
             next.items.insert(refreshed, at: 0)
             return next
         }

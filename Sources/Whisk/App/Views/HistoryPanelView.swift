@@ -63,6 +63,7 @@ struct HistoryPanelView: View {
             if !store.state.filters.isEmpty {
                 FilterBarView(
                     filters: store.state.filters,
+                    closeRevision: store.closeRevision,
                     cursorSuppressed: cursorOnSearch,
                     onToggleApp: actions.toggleSourceFilter,
                     onToggleKind: actions.toggleCategoryFilter,
@@ -256,6 +257,7 @@ struct HistoryPanelView: View {
                 }
             }
             .padding(.vertical, 8)
+            .background { RailInput(limit: 2600) }
         }
         if #available(macOS 15.0, *) {
             let stride = store.cardStride

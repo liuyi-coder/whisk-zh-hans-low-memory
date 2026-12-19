@@ -4,8 +4,8 @@ import SQLite3
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 /// SQLite-backed history store using the system library — no package
-/// dependency. Immutable content (including image and RTF blobs) is
-/// inserted once per item; only the small ordering table is rewritten on
+/// dependency. Payload data (including image and RTF blobs) is
+/// inserted once per item; the small ordering table is rewritten on
 /// each save, all inside one transaction. The JSON store rewrote every
 /// blob on every copy, which stopped scaling with an unlimited history.
 final class SQLiteHistoryStore: HistoryStore {
@@ -99,14 +99,16 @@ final class SQLiteHistoryStore: HistoryStore {
     // MARK: - Rows
 
     // One statement prepared for the whole batch and reset per item: the
-    // insert is a no-op for content already stored, but compiling it once
+    // upsert only changes a duplicate when its source changes. Compiling it once
     // per item on every copy was not. Bindings are cleared between items
     // because most columns are optional.
     private func insertMissingContent(_ items: [ClipboardItem]) throws {
         let sql = """
-            INSERT OR IGNORE INTO content
+            INSERT INTO content
             (id, kind, text, link, image, rtf, files, source_app, source_bundle)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET source_app = excluded.source_app, source_bundle = excluded.source_bundle
+            WHERE content.source_app IS NOT excluded.source_app OR content.source_bundle IS NOT excluded.source_bundle
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {

@@ -587,19 +587,24 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     // can be clicked. Active categories only fall when a history mutation
     // (deletion, eviction) makes them impossible.
     private func computeFacets() -> Facets {
-        let active = distinctSources(of: history.items).filter { activeSourceKeys.contains($0.filterKey) }
+        // History is newest first. Keep this global order even when an app's
+        // newest card is hidden by a category or pinned-only filter.
+        let recent = distinctSources(of: history.items)
+        let active = recent.filter { activeSourceKeys.contains($0.filterKey) }
         let underApps = filterHistory(history, filter: HistoryFilter(sources: active, pinnedOnly: pinnedOnly))
         let reachable = Set(underApps.map(\.category))
         let activeCategories = self.activeCategories.intersection(reachable)
         let underCategories = filterHistory(
             history, filter: HistoryFilter(categories: activeCategories, pinnedOnly: pinnedOnly))
         let scopedSources = distinctSources(of: underCategories)
-        let strayActives = active.filter { stray in !scopedSources.contains { $0.filterKey == stray.filterKey } }
+        let visibleSources = recent.filter { source in
+            activeSourceKeys.contains(source.filterKey) || scopedSources.contains { $0.matches(source) }
+        }
         let hasPinned = filterHistory(
             history, filter: HistoryFilter(sources: active, categories: activeCategories)
         ).contains(where: \.isPinned)
         return Facets(
-            sources: scopedSources + strayActives,
+            sources: visibleSources,
             categories: ContentCategory.allCases.filter(reachable.contains),
             activeCategories: activeCategories,
             hasPinned: hasPinned

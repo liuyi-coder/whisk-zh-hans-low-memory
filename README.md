@@ -4,15 +4,22 @@
 > This unofficial build for Apple silicon requires macOS 14 or later. It is ad hoc signed and has not been notarized by Apple.
 > 🤖 本仓库内容由 AI 生成。 / This repository is AI-generated.
 
-## [下载 v1.0.7 正式版](https://github.com/liuyi-coder/whisk-zh-hans-low-memory/releases/tag/v1.0.7-zh-hans-low-memory)
+按 **⇧⌘V** 打开剪贴板历史。想找刚从某个应用复制的内容？点击顶部叠放的应用图标，选中来源，再用滚轮浏览匹配的卡片。
 
-下载 `Whisk-1.0.7-zh-Hans-arm64.zip` 并解压。先从菜单栏退出 Whisk 和 Whisk Trial，备份旧应用及 `~/Library/Application Support/Whisk/`，再把 `Whisk.app` 放入应用程序文件夹。首次启动可能需要重新授权。按 ⇧⌘V 打开历史面板。
+## [下载 v1.0.7 正式版 · 构建 10703](https://github.com/liuyi-coder/whisk-zh-hans-low-memory/releases/tag/v1.0.7-zh-hans-low-memory.10703)
+
+下载 `Whisk-1.0.7-10703-zh-Hans-arm64.zip` 并解压。先从菜单栏退出 Whisk 和 Whisk Trial，备份旧应用及 `~/Library/Application Support/Whisk/`，再把 `Whisk.app` 放入应用程序文件夹。首次启动可能需要重新授权。按 ⇧⌘V 打开历史面板。
 
 本版沿用 v1.0.3 汉化版和上游应用的标识及默认历史目录，不能与它们并行使用。独立测试版的历史和设置不会自动迁入。汉化版关闭上游自动更新，请从本仓库下载后续版本。
 
-## 本次更新
+## 10703 新功能
 
-改善大量历史记录的导航、搜索和渲染。超长文本仅截短预览，粘贴时保留全文。新增独立的剪贴板授权窗口，并补齐简体中文提示。
+- **最近应用叠放**。顶部显示最近三个可筛选的来源应用，同一应用只显示一次。从不同应用复制相同内容时，卡片更新为最近一次已知来源，保留置顶状态。
+- **横向展开，多选筛选**。点击图标组，应用按最近使用顺序从左到右排列。点击应用可选中或取消，数字显示已选数量。点击左侧图标组即可收起。
+- **滚轮横向浏览**。鼠标放在顶部筛选栏或下方历史卡片上，上下拨动滚轮即可横向浏览该行。触控板仍可左右滑动。
+- **边缘变速**。鼠标停在左右边缘时自动滚动。越靠边越快，往中间挪一点就减速，离开边缘即停止。
+
+应用顺序以保留的历史记录为准。从 Whisk 再次使用旧卡片时，对应来源也会前移。按内容类型或置顶状态筛选时，列表只展示相关来源和已选应用。
 
 ## 中文说明
 
@@ -23,6 +30,8 @@
 - 已知限制：SQLite 历史图片仍会全量读入内存；v1.0.7 在本地运行 Swift Testing，实际 RSS 对比尚未完成。
 
 ## English
+
+Build 10703 stacks the three most recent source apps. Click the stack to expand a horizontal list, newest first, and select multiple apps. Use the mouse wheel over either row to scroll horizontally. Hover closer to an edge to speed up and move inward to slow down or stop.
 
 - Based on upstream [`nathan-poncet/whisk`](https://github.com/nathan-poncet/whisk) `v1.0.7`, licensed under GPL-3.0-or-later.
 - Unofficial Simplified Chinese, English and French UI modification; defaults to Simplified Chinese and can be changed in Settings.
@@ -52,7 +61,7 @@
 在项目根目录用 Swift 6 工具链构建当前架构的正式版。输出为 `dist/Whisk.app`。
 
 ```sh
-WHISK_LOCALIZED=1 bash scripts/build-app.sh 1.0.7 native
+BUILD_NUMBER=10703 WHISK_LOCALIZED=1 bash scripts/build-app.sh 1.0.7 native
 ```
 
 需要独立测试版时，将 `WHISK_LOCALIZED=1` 换为 `WHISK_TRIAL=1`。测试版使用独立偏好设置和 `~/Library/Application Support/Whisk-Trial-1.0.7/`。本次发布使用本地 macOS 26.5 SDK，通过 SDKROOT 指定。

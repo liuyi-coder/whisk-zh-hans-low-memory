@@ -255,6 +255,26 @@ enum ViewFixtures {
         #expect(wideDocument.frame.width > wideScroll.bounds.width)
     }
 
+    @Test func expanded_application_chips_form_one_scrollable_row() throws {
+        let filters = ViewFixtures.state().filters
+        func measure(_ expanded: Bool) throws -> CGSize {
+            let bar = FilterBarView(
+                filters: filters, appsExpanded: expanded, onToggleApp: { _ in },
+                onToggleKind: { _ in }, onFocusApp: { _ in }, onFocusKind: { _ in })
+            let window = hostOffscreen(bar, 380, 60)
+            let host = try #require(window.contentView)
+            pump(host)
+            let scroll = try #require(firstScrollView(in: host))
+            let document = try #require(scroll.documentView)
+            if expanded { #expect(RailMotion.advance(scroll, by: 130)) }
+            return document.frame.size
+        }
+        let closed = try measure(false)
+        let open = try measure(true)
+        #expect(open.width > closed.width + 100)
+        #expect(open.height <= closed.height + 4)
+    }
+
     @Test func a_hosted_chip_row_scrolls_to_the_chip_that_takes_the_cursor() throws {
         let store = HistoryViewStateStore()
         let spy = PanelActionSpy()
@@ -361,6 +381,42 @@ private func firstScrollView(in view: NSView) -> NSScrollView? {
 
     private func panel(_ store: HistoryViewStateStore) -> HistoryPanelView {
         HistoryPanelView(store: store, actions: spy.actions)
+    }
+
+    @Test func both_rows_receive_independent_horizontal_input() throws {
+        let store = HistoryViewStateStore()
+        store.update(ViewFixtures.longState())
+        let window = hostOffscreen(panel(store), 800, 430)
+        let host = try #require(window.contentView)
+        pump(host)
+        func sensors(_ view: NSView) -> [RailSensor] {
+            if let sensor = view as? RailSensor { return [sensor] }
+            return view.subviews.flatMap(sensors)
+        }
+        let card = try #require(sensors(host).first { $0.limit == 2600 })
+        let scroll = try #require(card.enclosingScrollView)
+        let start = scroll.contentView.bounds.minX
+        #expect(RailMotion.advance(scroll, by: 320))
+        pump(host)
+        #expect(scroll.contentView.bounds.minX > start + 300)
+        let filters = FilterBarView(
+            filters: ViewFixtures.state().filters, onToggleApp: { _ in },
+            onToggleKind: { _ in }, onFocusApp: { _ in }, onFocusKind: { _ in })
+        let narrow = hostOffscreen(filters, 300, 60)
+        let row = try #require(narrow.contentView)
+        pump(row)
+        let chips = try #require(sensors(row).first?.enclosingScrollView)
+        #expect(RailMotion.advance(chips, by: 150))
+        #expect(scroll.contentView.bounds.minX > start + 300)
+        #expect(RailMotion.advance(chips, by: -150))
+        #expect(RailMotion.advance(scroll, by: -320))
+        #expect(!RailMotion.advance(scroll, by: -200))
+        #expect(RailMotion.advance(scroll, by: 100000))
+        pump(host)
+        #expect(!RailMotion.advance(scroll, by: 200))
+        #expect(RailMotion.advance(scroll, by: -100000))
+        pump(host)
+        #expect(abs(scroll.contentView.bounds.minX - start) < 1)
     }
 
     @Test func a_hosted_panel_follows_state_changes_selection_focus_modes_and_close() throws {

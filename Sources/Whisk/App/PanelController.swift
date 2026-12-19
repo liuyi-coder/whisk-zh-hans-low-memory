@@ -84,9 +84,13 @@ final class PanelController {
         // Hover-selection listens to this: only real pointer movement may
         // steal the keyboard selection (see MouseActivity).
         panel.acceptsMouseMovedEvents = true
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [
+            .mouseMoved, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel,
+        ]) { event in
             // Local monitors are called on the main thread.
-            MainActor.assumeIsolated { MouseActivity.lastMove = Date() }
+            MainActor.assumeIsolated {
+                MouseActivity.lastMove = event.type == .mouseMoved ? Date() : .distantPast
+            }
             return event
         }
         // AppKit posts this on the main thread; a nil queue keeps the
@@ -99,6 +103,7 @@ final class PanelController {
     }
 
     deinit {
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }

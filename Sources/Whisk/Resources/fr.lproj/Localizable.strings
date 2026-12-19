@@ -194,3 +194,4 @@
 "Invalid trial application identifier" = "Identifiant de la version d’essai incorrect";
 "Only Whisk Trial will quit. Your existing history and settings will stay unchanged." = "Seule la version d’essai va se fermer. Votre historique et vos réglages resteront inchangés.";
 "Quit Whisk Trial" = "Quitter la version d’essai";
+"Apps" = "Applications";

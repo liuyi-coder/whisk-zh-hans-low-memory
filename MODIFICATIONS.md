@@ -32,6 +32,10 @@
    - `Sources/Whisk/App/PanelController.swift`：关闭历史面板时清空缓存。
    - `Sources/Whisk/Adapters/Gateways/SQLiteHistoryStore.swift`：历史图片仍会全量读入内存，按需读取尚未完成。
 
+4. 构建 10703 的来源筛选与滚动
+   - 顶部叠放最近三个来源应用，展开后横向排列，支持多选。重复复制时更新最近已知来源，保留原卡片标识和置顶状态。
+   - 筛选栏和历史卡片分别响应滚轮与边缘悬停。越靠近边缘，滚动越快。
+
 ### 已知问题
 
 - v1.0.7 在本地运行 Swift Testing；实际 RSS 对比尚未完成。
@@ -73,6 +77,10 @@
    - `Sources/Whisk/App/Views/ItemCardView.swift`: thumbnail cache is capped at 32 MiB and only the first 24 cards are prewarmed.
    - `Sources/Whisk/App/PanelController.swift`: cache is cleared when the history panel closes.
    - `Sources/Whisk/Adapters/Gateways/SQLiteHistoryStore.swift`: history images are still loaded fully into memory; lazy loading is not implemented yet.
+
+4. Source filters and scrolling in build 10703
+   - The three most recent source apps expand into a horizontal multi-select list. Duplicate captures update the last known source while keeping the card identity and pin.
+   - Both rows support vertical mouse wheels and variable-speed edge scrolling.
 
 ### Known issues
 

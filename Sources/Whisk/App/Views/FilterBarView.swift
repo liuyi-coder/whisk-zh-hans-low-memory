@@ -7,12 +7,15 @@ import SwiftUI
 /// the keyboard cursor (↑/↓ reach the row, ←/→ move, Return toggles) and
 /// hovering moves that same focus with the mouse.
 struct FilterBarView: View {
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The viewport's width, so a row that fits can be stretched to it.
     @State private var rowWidth: CGFloat = 0
     private static let horizontalMargin: CGFloat = 16
     let filters: FilterBarViewState
+    var closeRevision = 0
+    @State var appsExpanded = false
+    @State private var keyboardTarget: String?
+    @Environment(\.colorScheme) private var scheme
     /// One cursor at a time: vim's search mode swallows the chip focus.
     var cursorSuppressed = false
     let onToggleApp: (String) -> Void
@@ -21,6 +24,17 @@ struct FilterBarView: View {
     let onFocusKind: (String) -> Void
 
     var body: some View {
+        HStack(spacing: 0) {
+            if appsExpanded && !filters.apps.isEmpty {
+                applicationStack.padding(.leading, Self.horizontalMargin)
+            }
+            chipRail
+        }
+        .onChange(of: closeRevision) { appsExpanded = false }
+        .onChange(of: filters.apps.isEmpty) { if filters.apps.isEmpty { appsExpanded = false } }
+    }
+
+    private var chipRail: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -41,25 +55,26 @@ struct FilterBarView: View {
                     if !filters.pinned.isEmpty && !(filters.apps.isEmpty && filters.kinds.isEmpty) {
                         separator
                     }
-                    ForEach(filters.apps) { chip in
-                        ChipButton(
-                            chip: chip,
-                            baseTint: SourceAppStyle.resolve(bundleID: chip.sourceBundleID)
-                                .surfaceTint(dark: scheme == .dark),
-                            focusVisible: !cursorSuppressed,
-                            onToggle: { onToggleApp(chip.id) },
-                            onFocus: { onFocusApp(chip.id) }
-                        ) {
-                            HStack(spacing: 5) {
-                                if let icon = SourceAppStyle.resolve(bundleID: chip.sourceBundleID).icon {
-                                    Image(nsImage: icon)
-                                        .resizable()
-                                        .frame(width: 17, height: 17)
-                                }
-                                Text(chip.label)
+                    if !filters.apps.isEmpty {
+                        if appsExpanded {
+                            ForEach(filters.apps) { chip in
+                                ChipButton(
+                                    chip: chip,
+                                    baseTint: SourceAppStyle.resolve(bundleID: chip.sourceBundleID)
+                                        .surfaceTint(dark: scheme == .dark),
+                                    focusVisible: !cursorSuppressed,
+                                    onToggle: { onToggleApp(chip.id) },
+                                    onFocus: { onFocusApp(chip.id) }
+                                ) {
+                                    HStack(spacing: 5) {
+                                        appIcon(chip, size: 18)
+                                        Text(chip.label).lineLimit(1)
+                                    }
+                                }.id(chip.id)
                             }
+                        } else {
+                            applicationStack.id("source-apps")
                         }
-                        .id(chip.id)
                     }
                     if !filters.apps.isEmpty && !filters.kinds.isEmpty {
                         separator
@@ -85,10 +100,11 @@ struct FilterBarView: View {
                 // the viewport, the stack centers its content; a wider row
                 // scrolls as before.
                 .frame(minWidth: max(0, rowWidth - 2 * Self.horizontalMargin))
+                .background { RailInput(limit: 1150) }
             }
             .contentMargins(.horizontal, Self.horizontalMargin, for: .scrollContent)
-            .scrollClipDisabled()
-            .defaultScrollAnchor(.center)
+            .scrollClipDisabled(!appsExpanded)
+            .defaultScrollAnchor(.leading)
             .background {
                 GeometryReader { geometry in
                     Color.clear
@@ -96,13 +112,73 @@ struct FilterBarView: View {
                         .onChange(of: geometry.size.width) { _, width in rowWidth = width }
                 }
             }
+            .onChange(of: appsExpanded) { _, expanded in
+                if expanded {
+                    if let keyboardTarget {
+                        proxy.scrollTo(keyboardTarget)
+                        self.keyboardTarget = nil
+                    } else if let first = filters.pinned.first ?? filters.apps.first {
+                        proxy.scrollTo(first.id, anchor: .leading)
+                    }
+                } else {
+                    proxy.scrollTo("source-apps")
+                }
+            }
             .onChange(of: filters.focusedChipID) { _, id in
                 guard let id else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                    proxy.scrollTo(id)
+                    if !appsExpanded, !cursorSuppressed, filters.apps.contains(where: { $0.id == id }) {
+                        keyboardTarget = id
+                        appsExpanded = true
+                    } else {
+                        proxy.scrollTo(id)
+                    }
                 }
             }
         }
+    }
+
+    @ViewBuilder private func appIcon(_ chip: FilterChip, size: CGFloat) -> some View {
+        if let icon = SourceAppStyle.resolve(bundleID: chip.sourceBundleID).icon {
+            Image(nsImage: icon).resizable().frame(width: size, height: size)
+        } else {
+            Text(String(chip.label.prefix(1))).font(.system(size: size * 0.58, weight: .semibold))
+                .frame(width: size - 3, height: size - 3)
+                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+        }
+    }
+
+    private var applicationStack: some View {
+        let active = filters.apps.filter(\.isActive)
+        let ink: Color = active.isEmpty ? .primary : .matcha
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { appsExpanded.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                HStack(spacing: -7) {
+                    ForEach(filters.apps.prefix(3)) { chip in
+                        appIcon(chip, size: 24)
+                            .shadow(color: .black.opacity(0.25), radius: 1, x: -1)
+                    }
+                }
+                if !active.isEmpty {
+                    Text(String(active.count)).font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(scheme == .dark ? Color.black : .white)
+                        .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                        .background(Color.matcha, in: Capsule())
+                }
+                Image(systemName: appsExpanded ? "chevron.left" : "chevron.down")
+                    .font(.system(size: 9, weight: .bold)).foregroundStyle(ink)
+            }
+            .padding(.leading, 7).padding(.trailing, 10).frame(height: 32)
+            .background(ink.opacity(active.isEmpty ? 0.08 : 0.14), in: Capsule())
+            .overlay { Capsule().stroke(ink.opacity(active.isEmpty ? 0.14 : 0.7)) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).fixedSize().linkPointer()
+        .accessibilityLabel(localized("Apps"))
+        .accessibilityValue(active.map(\.label).joined(separator: ", "))
+        .help((active.isEmpty ? Array(filters.apps.prefix(3)) : active).map(\.label).joined(separator: ", "))
     }
 
     private var separator: some View {

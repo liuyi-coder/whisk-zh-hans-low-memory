@@ -115,6 +115,24 @@ private func sampleItems() throws -> [ClipboardItem] {
 }
 
 @Suite struct SQLiteHistoryStoreSpecifics {
+    @Test func duplicate_content_keeps_pin_and_identity_but_persists_latest_known_app() throws {
+        let harness = StoreHarness(.sqlite)
+        defer { harness.tearDown() }
+        let original = anItem(.text("shared"), from: "Old", bundle: "test.old", pinned: true)
+        let store = try harness.makeStore()
+        try store.save([original])
+        let latest = SourceApp(name: "New", bundleID: "test.new")
+        let refreshed = History(items: [original])
+            .recording(original.payload, from: latest, at: date(ms: 1000))
+            .recording(original.payload, from: nil, at: date(ms: 2000))
+        try store.save(refreshed.items)
+        let loaded = try harness.makeStore().load()
+        #expect(loaded.count == 1)
+        #expect(loaded.first?.id == original.id)
+        #expect(loaded.first?.isPinned == true)
+        #expect(loaded.first?.source == latest)
+    }
+
     @Test func a_row_with_an_unknown_kind_is_skipped_not_fatal() throws {
         let harness = StoreHarness(.sqlite)
         defer { harness.tearDown() }

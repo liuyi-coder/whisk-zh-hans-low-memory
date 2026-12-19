@@ -8,6 +8,12 @@ live in the commit history.
 
 ## [Unreleased]
 
+## 1.0.7 Simplified Chinese fork · Build 10703 (2026-12-20)
+
+- Expand the recent app stack to filter by multiple source apps in a single horizontal row.
+- Scroll filters and cards with the mouse wheel or hover near an edge to vary the speed.
+- Keep the latest known source when the same content is copied from another app.
+
 ## [1.0.7] - 2026-11-19
 
 ### Fixed

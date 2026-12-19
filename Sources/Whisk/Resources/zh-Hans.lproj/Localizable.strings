@@ -188,3 +188,4 @@
 "Invalid trial application identifier" = "测试版应用标识异常";
 "Only Whisk Trial will quit. Your existing history and settings will stay unchanged." = "本次只退出测试版。旧版的历史和设置保持不变。";
 "Quit Whisk Trial" = "退出测试版";
+"Apps" = "应用";

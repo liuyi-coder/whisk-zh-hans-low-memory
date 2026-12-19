@@ -30,9 +30,15 @@ struct ClipboardItem: Equatable, Hashable, Identifiable {
         self.rtf = rtf
     }
 
-    func copied(at date: Date) -> ClipboardItem {
-        ClipboardItem(
-            id: id, payload: payload, source: source, copiedAt: date, isPinned: isPinned,
+    func copied(at date: Date, from latest: SourceApp? = nil) -> ClipboardItem {
+        let origin: SourceApp?
+        if let latest, let source, latest.matches(source) {
+            origin = SourceApp(name: latest.name ?? source.name, bundleID: latest.bundleID ?? source.bundleID)
+        } else {
+            origin = latest ?? source
+        }
+        return ClipboardItem(
+            id: id, payload: payload, source: origin, copiedAt: date, isPinned: isPinned,
             category: category, rtf: rtf)
     }
 
