@@ -1,8 +1,18 @@
 # Whisk 简体中文低内存版
 
-> ⚠️ 警告：这是非官方修改版，测试包采用 Ad Hoc 签名，未经公证，仅测试用途，可能被 macOS 拦截；试用前先退出旧版 Whisk；低内存优化未完成，不保证解决高内存占用。
-> ⚠️ Warning: Unofficial modification. The local trial uses an ad hoc signature and is not notarized. Quit the installed Whisk before starting the trial. The low-memory work is incomplete and does not guarantee lower memory usage.
+> 这是 Whisk 的非官方修改版，由 AI 辅助维护。正式包适用于 macOS 14 及以上的 Apple 芯片 Mac，使用 Ad Hoc 签名，未经 Apple 公证，可能被系统拦截。
+> This unofficial build for Apple silicon requires macOS 14 or later. It is ad hoc signed and has not been notarized by Apple.
 > 🤖 本仓库内容由 AI 生成。 / This repository is AI-generated.
+
+## [下载 v1.0.7 正式版](https://github.com/liuyi-coder/whisk-zh-hans-low-memory/releases/tag/v1.0.7-zh-hans-low-memory)
+
+下载 `Whisk-1.0.7-zh-Hans-arm64.zip` 并解压。先从菜单栏退出 Whisk 和 Whisk Trial，备份旧应用及 `~/Library/Application Support/Whisk/`，再把 `Whisk.app` 放入应用程序文件夹。首次启动可能需要重新授权。按 ⇧⌘V 打开历史面板。
+
+本版沿用 v1.0.3 汉化版和上游应用的标识及默认历史目录，不能与它们并行使用。独立测试版的历史和设置不会自动迁入。汉化版关闭上游自动更新，请从本仓库下载后续版本。
+
+## 本次更新
+
+改善大量历史记录的导航、搜索和渲染。超长文本仅截短预览，粘贴时保留全文。新增独立的剪贴板授权窗口，并补齐简体中文提示。
 
 ## 中文说明
 
@@ -18,7 +28,7 @@
 - Unofficial Simplified Chinese, English and French UI modification; defaults to Simplified Chinese and can be changed in Settings.
 - Copy success sound (inspired by Paste): plays after Whisk successfully records a new clipboard item; on by default, configurable, with 17 sounds and preview.
 - Low-memory changes: source app icons are sampled at 32×32; thumbnail cache is capped at 32 MiB; only the first 24 cards are prewarmed; cache is cleared when the history panel closes.
-- Known limits: SQLite history images are still loaded fully into memory; the trial uses local Swift Testing and real RSS comparisons are not complete.
+- Known limits: SQLite history images are still loaded fully into memory; memory savings under everyday use have not been measured.
 
 ## 功能
 
@@ -37,15 +47,15 @@
 - 提示音资源：`Sources/Whisk/Resources/CopySounds/`。
 - 低内存相关：`Sources/Whisk/App/Views/SourceAppStyle.swift`、`Sources/Whisk/App/Views/ItemCardView.swift`、`Sources/Whisk/App/PanelController.swift`。
 
-## 构建本地测试包
+## 构建
 
-在这份已合入 v1.0.7 的工作副本根目录运行以下命令。此机器的命令行工具缺少 macOS 27.3 SDK 所需的 SwiftUI 宏插件，因此本次指定本机已有的 26.5 SDK。
+在项目根目录用 Swift 6 工具链构建当前架构的正式版。输出为 `dist/Whisk.app`。
 
 ```sh
-SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk WHISK_TRIAL=1 bash scripts/build-app.sh 1.0.7 native
+WHISK_LOCALIZED=1 bash scripts/build-app.sh 1.0.7 native
 ```
 
-输出为 `dist/Whisk Trial.app`。测试构建自动启用汉化，关闭上游更新，使用独立偏好设置和 `~/Library/Application Support/Whisk-Trial-1.0.7/`，忽略外部历史目录覆盖。旧版仍运行时，测试版会提示并退出。测试版初始排除列表为空，默认关闭链接预览。
+需要独立测试版时，将 `WHISK_LOCALIZED=1` 换为 `WHISK_TRIAL=1`。测试版使用独立偏好设置和 `~/Library/Application Support/Whisk-Trial-1.0.7/`。本次发布使用本地 macOS 26.5 SDK，通过 SDKROOT 指定。
 
 ## 许可证
 

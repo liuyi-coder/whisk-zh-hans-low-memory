@@ -25,9 +25,6 @@ if [ "${WHISK_TRIAL:-0}" = "1" ]; then
   BUNDLE_ID="com.liuyicoder.whisk.trial"
   APP_NAME="Whisk Trial"
   SWIFT_FLAGS+=( -Xswiftc -DWHISK_TRIAL )
-  if [ -n "${SDKROOT:-}" ]; then
-    SWIFT_FLAGS+=( --sdk "$SDKROOT" --build-system native )
-  fi
 fi
 if [ "$APP_STORE" = "1" ]; then
   SWIFT_FLAGS=(-Xswiftc -DAPP_STORE)
@@ -38,6 +35,9 @@ if [ "$WHISK_LOCALIZED" = "1" ]; then
     exit 2
   fi
   SWIFT_FLAGS+=( -Xswiftc -DWHISK_LOCALIZED )
+  if [ "$ARCH" = "native" ] && [ -n "${SDKROOT:-}" ]; then
+    SWIFT_FLAGS+=( --sdk "$SDKROOT" --build-system native )
+  fi
 fi
 
 # --disable-sandbox turns off SwiftPM's own sandbox, which cannot start
@@ -51,7 +51,7 @@ else
 fi
 
 APP="dist/${APP_NAME}.app"
-rm -rf dist
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/Whisk"
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

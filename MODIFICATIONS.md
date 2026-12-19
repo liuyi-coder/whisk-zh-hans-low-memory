@@ -1,7 +1,7 @@
 # 修改说明 / Modifications
 
-> ⚠️ 警告：这是非官方修改版，测试包采用 Ad Hoc 签名，未经公证，仅测试用途，可能被 macOS 拦截；试用前先退出旧版 Whisk；低内存优化未完成，不保证解决高内存占用。
-> ⚠️ Warning: Unofficial modification. The local trial uses an ad hoc signature and is not notarized. Quit the installed Whisk before starting the trial. The low-memory work is incomplete and does not guarantee lower memory usage.
+> 这是 Whisk 的非官方修改版，由 AI 辅助维护。正式包适用于 macOS 14 及以上的 Apple 芯片 Mac，使用 Ad Hoc 签名，未经 Apple 公证，可能被系统拦截。
+> This unofficial build for Apple silicon requires macOS 14 or later. It is ad hoc signed and has not been notarized by Apple.
 > 🤖 本仓库内容由 AI 生成。 / This repository is AI-generated.
 
 ## 中文说明
@@ -36,7 +36,7 @@
 
 - v1.0.7 在本地运行 Swift Testing；实际 RSS 对比尚未完成。
 - 低内存修改尚未做实际 RSS 对比，不能承诺解决约 700 MB 常驻占用。
-- demo 为 Ad Hoc 签名、未公证，macOS 可能拦截。
+- 正式包为 Ad Hoc 签名、未公证，macOS 可能拦截。
 - 独立试用包使用 `com.liuyicoder.whisk.trial`，普通构建仍使用 `com.nathanponcet.whisk`。
 
 ### 源码结构
@@ -76,9 +76,9 @@
 
 ### Known issues
 
-- The v1.0.7 trial uses local Swift Testing.
+- Version 1.0.7 was tested locally with Swift Testing.
 - No real RSS comparison has been done for the low-memory changes; they do not guarantee fixing the roughly 700 MB resident usage.
-- The demo is Ad Hoc signed and not notarized; macOS may block it.
+- The release is ad hoc signed and not notarized; macOS may block it.
 - The trial uses `com.liuyicoder.whisk.trial`. Regular builds retain `com.nathanponcet.whisk`.
 
 ### Source structure
