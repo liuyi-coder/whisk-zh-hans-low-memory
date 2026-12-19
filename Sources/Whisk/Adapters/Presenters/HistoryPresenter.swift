@@ -72,28 +72,38 @@ struct FilterContext: Equatable {
 
 /// Maps kernel entities to display-ready view state. Pure in behaviour —
 /// time comes in as a value, never read from the system — with memoization
-/// underneath: previews (regex tokenization, color parsing) and minute-
-/// grained time labels are cached per immutable item, so a selection move
-/// re-renders in microseconds instead of re-running regexes on 60 cards.
+/// underneath: everything a card owes to its item alone (the preview's
+/// regex tokenization and color parsing, the spoken summary, the character
+/// count) and minute-grained time labels are cached per immutable item, so
+/// a selection move costs the same whether the history holds sixty cards
+/// or several thousand long texts.
 /// Past the limit a cache keeps only the items being presented, so what
 /// is on screen never has to be recomputed and what was deleted is let go.
 final class HistoryPresenter {
-    /// A memoized preview and the text it was drawn from: editing keeps a
-    /// card's identity and changes its text, so identity alone cannot
-    /// vouch for the cache.
-    private struct CachedPreview {
+    /// What a card derives from its item alone, and the text it was drawn
+    /// from: editing keeps a card's identity and changes its text, so
+    /// identity alone cannot vouch for the cache.
+    private struct DerivedCard {
         let text: String?
         let preview: CardPreview
+        let accessibilityLabel: String
+        let detailLabel: String?
+        let dragPayload: DragPayload
+        let expandedText: String?
+        let expandedNotice: String?
     }
 
-    private var previewCache: [UUID: CachedPreview] = [:]
+    private var previewCache: [UUID: DerivedCard] = [:]
+    private(set) var derivedCardCount = 0
     private var timeCache: [UUID: (bucket: Int, label: String)] = [:]
     private var presentedIDs: Set<UUID> = []
     private let cacheLimit = 2048
 
     init() {}
 
-    /// How many previews are held back, for the tests that watch the purge.
+    /// How many previews are held back, for the tests that watch the purge;
+    /// `derivedCardCount` is how many were ever derived, for the tests that
+    /// watch a re-presentation reuse them.
     var cachedPreviewCount: Int {
         previewCache.count
     }
@@ -127,7 +137,8 @@ final class HistoryPresenter {
             filters: filterBar(from: filters),
             emptyMessage: items.isEmpty && accessPrompt == nil
                 ? Self.emptyMessage(query: query, filters: filters) : nil,
-            accessPrompt: accessPrompt
+            accessPrompt: accessPrompt,
+            accessWindow: Self.accessWindow(for: clipboardAccess)
         )
     }
 
@@ -145,7 +156,57 @@ final class HistoryPresenter {
         case .denied:
             AccessPromptViewState(
                 message: localized("Whisk is not allowed to read the clipboard."),
-                buttonTitle: localized("Open Pasteboard Settings"))
+                buttonTitle: localized("Allow Clipboard Access"))
+        }
+    }
+
+    /// The access window names what the system leaves to the user: its own
+    /// question, which it asks only once something has been copied, then
+    /// the setting that ends the asking.
+    private static func accessWindow(for access: PasteboardAccess) -> ClipboardAccessViewState {
+        switch access {
+        case .granted:
+            .allowed
+        case .requiresConsent:
+            ClipboardAccessViewState(
+                symbol: "hand.raised.fill",
+                title: localized("Let Whisk read what you copy"),
+                message: localized(
+                    "macOS asks before an app reads the clipboard. Whisk needs your permission to remember what you copy, and your history never leaves this Mac."
+                ),
+                steps: [
+                    ClipboardAccessViewState.Step(
+                        title: localized("Choose Allow Paste when macOS asks"),
+                        detail: localized(
+                            "macOS asks as soon as the clipboard holds something. Nothing asked yet? Copy any text.")
+                    ),
+                    ClipboardAccessViewState.Step(
+                        title: localized("Set Whisk to Allow in System Settings"),
+                        detail: localized(
+                            "Under Privacy & Security, in Paste from Other Apps. Until then macOS asks again at every copy and Whisk records nothing."
+                        )
+                    ),
+                ],
+                primaryButton: localized("Open System Settings"),
+                primaryAction: .openSettings,
+                dismissButton: localized("Not Now")
+            )
+        case .denied:
+            ClipboardAccessViewState(
+                symbol: "hand.raised.fill",
+                title: localized("Clipboard access is turned off"),
+                message: localized(
+                    "macOS keeps Whisk from reading the clipboard, so nothing you copy is recorded."),
+                steps: [
+                    ClipboardAccessViewState.Step(
+                        title: localized("Set Whisk to Allow in System Settings"),
+                        detail: localized("Under Privacy & Security, in Paste from Other Apps.")
+                    )
+                ],
+                primaryButton: localized("Open System Settings"),
+                primaryAction: .openSettings,
+                dismissButton: localized("Not Now")
+            )
         }
     }
 
@@ -164,49 +225,60 @@ final class HistoryPresenter {
         let kind = Self.kindLabel(item.category)
         let source = item.source?.name ?? item.source?.bundleID ?? kind.capitalized
         let time = timeLabel(for: item, now: now)
-        let cardPreview = preview(for: item)
+        let derived = derivedCard(for: item, source: source, kind: kind)
         return CardViewState(
             id: item.id,
             sourceLabel: source,
             sourceBundleID: item.source?.bundleID,
             kindLabel: kind,
             timeLabel: time,
-            detailLabel: Self.detailLabel(for: item),
+            detailLabel: derived.detailLabel,
             isPinned: item.isPinned,
             isSelected: isSelected,
             stackPosition: stackPosition,
-            accessibilityLabel: Self.accessibilityLabel(source: source, kind: kind, preview: cardPreview),
+            accessibilityLabel: derived.accessibilityLabel,
             accessibilityValue: Self.accessibilityValue(of: item, stackPosition: stackPosition, time: time),
-            dragPayload: Self.dragPayload(of: item),
+            dragPayload: derived.dragPayload,
             transformable: item.payload.transformableText != nil,
             saveable: {
                 if case .fileReferences = item.payload { return false }
                 return true
             }(),
             sourceKey: item.source?.filterKey,
-            matches: Self.matchSpans(of: words, in: item),
-            preview: cardPreview
+            matches: Self.matchSpans(of: words, in: derived.preview),
+            preview: derived.preview,
+            expandedText: derived.expandedText,
+            expandedNotice: derived.expandedNotice
         )
     }
 
-    /// Matching runs on the visible cards only and never on more than the
-    /// preview can show; the cost is the filter's own, once more, per word.
-    private static let matchScanLimit = 4000
+    /// A card shows a dozen lines: laying out a whole copied file for it
+    /// would stall the panel, megabytes of it for good. Matching runs on
+    /// the same stretch, never on more than the preview can show.
+    private static let cardTextLimit = 4000
+    /// The large preview scrolls, so it takes far more — but not a text
+    /// the layout engine would need seconds for.
+    private static let expandedTextLimit = 100_000
 
-    private static func matchSpans(of words: [String], in item: ClipboardItem) -> [MatchSpan] {
-        guard !words.isEmpty, case .text(let value) = item.payload else { return [] }
-        let scanned = String(value.prefix(matchScanLimit))
+    private static func matchSpans(of words: [String], in preview: CardPreview) -> [MatchSpan] {
+        guard !words.isEmpty else { return [] }
+        let scanned: String
+        switch preview {
+        case .text(let shown), .code(let shown, _): scanned = shown
+        case .color, .link, .image, .files: return []
+        }
         var hits: Set<Int> = []
         for word in words {
             if let positions = FuzzyMatch.match(pattern: word, in: scanned)?.positions {
                 hits.formUnion(positions)
             }
         }
-        guard !hits.isEmpty else { return [] }
-        // Character offsets to UTF-16 ones: one running offset per character.
+        guard let lastHit = hits.max() else { return [] }
+        // Character offsets to UTF-16 ones: one running offset per
+        // character, no further than the last one a word landed on.
         var utf16Offsets = [0]
-        utf16Offsets.reserveCapacity(scanned.count + 1)
-        for character in scanned {
+        utf16Offsets.reserveCapacity(lastHit + 2)
+        for character in scanned.prefix(lastHit + 1) {
             utf16Offsets.append(utf16Offsets[utf16Offsets.count - 1] + character.utf16.count)
         }
         var spans: [MatchSpan] = []
@@ -315,16 +387,27 @@ final class HistoryPresenter {
         }
     }
 
-    private func preview(for item: ClipboardItem) -> CardPreview {
+    private func derivedCard(for item: ClipboardItem, source: String, kind: String) -> DerivedCard {
         if let cached = previewCache[item.id], cached.text == item.payload.transformableText {
-            return cached.preview
+            return cached
         }
         let preview = computePreview(for: item)
+        let expanded = Self.expandedText(of: item)
+        let derived = DerivedCard(
+            text: item.payload.transformableText,
+            preview: preview,
+            accessibilityLabel: Self.accessibilityLabel(source: source, kind: kind, preview: preview),
+            detailLabel: Self.detailLabel(for: item),
+            dragPayload: Self.dragPayload(of: item),
+            expandedText: expanded?.text,
+            expandedNotice: expanded?.notice
+        )
+        derivedCardCount += 1
         if previewCache.count >= cacheLimit {
             previewCache = previewCache.filter { presentedIDs.contains($0.key) }
         }
-        previewCache[item.id] = CachedPreview(text: item.payload.transformableText, preview: preview)
-        return preview
+        previewCache[item.id] = derived
+        return derived
     }
 
     private func computePreview(for item: ClipboardItem) -> CardPreview {
@@ -334,9 +417,10 @@ final class HistoryPresenter {
             case .color:
                 return colorSwatch(for: item.payload) ?? .text(value)
             case .code:
-                return .code(text: value, tokens: CodeHighlighter.tokens(in: value))
+                let shown = Self.beginning(of: value, limit: Self.cardTextLimit)
+                return .code(text: shown, tokens: CodeHighlighter.tokens(in: shown))
             default:
-                return .text(value)
+                return .text(Self.beginning(of: value, limit: Self.cardTextLimit))
             }
         case .link(let url):
             return .link(url.absoluteString)
@@ -350,6 +434,22 @@ final class HistoryPresenter {
                 thumbnailPath: paths.first
             )
         }
+    }
+
+    /// The text itself while it fits — no copy — and its first characters
+    /// beyond.
+    private static func beginning(of text: String, limit: Int) -> String {
+        guard let cut = text.index(text.startIndex, offsetBy: limit, limitedBy: text.endIndex), cut < text.endIndex
+        else { return text }
+        return String(text[..<cut])
+    }
+
+    private static func expandedText(of item: ClipboardItem) -> (text: String, notice: String?)? {
+        guard case .text(let value) = item.payload, item.category == .text || item.category == .code
+        else { return nil }
+        let shown = beginning(of: value, limit: expandedTextLimit)
+        let isCut = shown.utf8.count < value.utf8.count
+        return (shown, isCut ? localized("Only the beginning of this long text is shown.") : nil)
     }
 
     private func colorSwatch(for payload: Payload) -> CardPreview? {

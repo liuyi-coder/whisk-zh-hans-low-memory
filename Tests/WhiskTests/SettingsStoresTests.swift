@@ -227,7 +227,11 @@ final class IsolatedDefaults {
         #expect(store.capacity == 500)
         #expect(store.checkForUpdates)
         #expect(!store.vimNavigation)
-        #expect(store.linkPreviews)
+        #if WHISK_TRIAL
+            #expect(!store.linkPreviews)
+        #else
+            #expect(store.linkPreviews)
+        #endif
         #expect(store.cardSize == .medium)
         #expect(store.copySound.isEnabled)
         #expect(store.copySound.option == .tick)

@@ -164,9 +164,45 @@ import Testing
         #expect(asking.accessPrompt?.message == localized("Whisk needs your permission to read what you copy."))
         #expect(asking.accessPrompt?.buttonTitle == localized("Allow Clipboard Access"))
         #expect(refused.accessPrompt?.message == localized("Whisk is not allowed to read the clipboard."))
-        #expect(refused.accessPrompt?.buttonTitle == localized("Open Pasteboard Settings"))
+        #expect(refused.accessPrompt?.buttonTitle == localized("Allow Clipboard Access"))
         #expect(populated.cards.count == 1)
         #expect(populated.accessPrompt != nil)
+    }
+
+    @Test func the_access_window_walks_through_the_two_steps_the_system_leaves_to_the_user() {
+        let window = presenter.present(items: [], query: "", now: now, clipboardAccess: .requiresConsent).accessWindow
+
+        #expect(window.title == localized("Let Whisk read what you copy"))
+        #expect(
+            window.steps.map(\.title) == [
+                localized("Choose Allow Paste when macOS asks"), localized("Set Whisk to Allow in System Settings"),
+            ])
+        #expect(
+            window.steps.first?.detail
+                == localized("macOS asks as soon as the clipboard holds something. Nothing asked yet? Copy any text."))
+        #expect(window.primaryButton == localized("Open System Settings"))
+        #expect(window.primaryAction == .openSettings)
+        #expect(window.dismissButton == localized("Not Now"))
+    }
+
+    @Test func a_refused_pasteboard_leaves_the_access_window_one_step_the_setting() {
+        let window = presenter.present(items: [], query: "", now: now, clipboardAccess: .denied).accessWindow
+
+        #expect(window.title == localized("Clipboard access is turned off"))
+        #expect(window.steps.map(\.title) == [localized("Set Whisk to Allow in System Settings")])
+        #expect(window.primaryAction == .openSettings)
+        #expect(window.dismissButton == localized("Not Now"))
+    }
+
+    @Test func an_open_pasteboard_turns_the_access_window_into_a_confirmation_that_can_only_close() {
+        let window = presenter.present(items: [], query: "", now: now).accessWindow
+
+        #expect(window == .allowed)
+        #expect(window.title == localized("Whisk can read the clipboard"))
+        #expect(window.steps.isEmpty)
+        #expect(window.primaryButton == localized("Done"))
+        #expect(window.primaryAction == .close)
+        #expect(window.dismissButton == nil)
     }
 
     @Test func the_selected_card_is_the_one_the_preview_follows() {
@@ -252,6 +288,56 @@ import Testing
 
         #expect(next.cards.count == 10)
         #expect(presenter.cachedPreviewCount == 10)
+    }
+
+    @Test func a_selection_move_re_presents_without_deriving_the_cards_again() {
+        let items = (0..<50).map { anItem(.text("entry \($0) with a few words"), at: now) }
+
+        let first = presenter.present(items: items, query: "", now: now, selectedID: items[0].id)
+        let derivedOnce = presenter.derivedCardCount
+        let second = presenter.present(items: items, query: "", now: now, selectedID: items[1].id)
+
+        #expect(derivedOnce == 50)
+        #expect(presenter.derivedCardCount == 50)
+        #expect(second.cards[1].isSelected)
+        #expect(!second.cards[0].isSelected)
+        #expect(second.cards.map(\.accessibilityLabel) == first.cards.map(\.accessibilityLabel))
+        #expect(second.cards.map(\.detailLabel) == first.cards.map(\.detailLabel))
+    }
+
+    @Test func a_card_previews_only_the_beginning_of_a_very_long_text() {
+        let long = String(repeating: "word ", count: 2_000)
+
+        let card = presenter.present(items: [anItem(.text(long))], query: "", now: now).cards[0]
+
+        guard case .text(let shown) = card.preview else {
+            Issue.record("expected a text preview")
+            return
+        }
+        #expect(shown.count == 4_000)
+        #expect(long.hasPrefix(shown))
+        #expect(card.dragPayload == .text(long))
+        #expect(card.expandedText == long)
+        #expect(card.expandedNotice == nil)
+    }
+
+    @Test func the_large_preview_of_an_enormous_text_is_cut_short_and_says_so() {
+        let enormous = String(repeating: "0123456789", count: 15_000)
+
+        let card = presenter.present(items: [anItem(.text(enormous))], query: "", now: now).cards[0]
+
+        #expect(card.expandedText?.count == 100_000)
+        #expect(card.expandedNotice == localized("Only the beginning of this long text is shown."))
+        #expect(card.dragPayload == .text(enormous))
+    }
+
+    @Test func a_card_without_text_has_nothing_to_expand() throws {
+        let link = try #require(URL(string: "https://example.com"))
+
+        let card = presenter.present(items: [anItem(.link(link))], query: "", now: now).cards[0]
+
+        #expect(card.expandedText == nil)
+        #expect(card.expandedNotice == nil)
     }
 
     @Test func a_chip_bar_knows_when_it_has_nothing_to_show() throws {

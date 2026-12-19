@@ -1,7 +1,7 @@
 # 修改说明 / Modifications
 
-> ⚠️ 警告：这是非官方修改版，demo 未签名、未公证，仅测试用途，可能被 macOS 拦截；不要与官方 Whisk 同时安装；低内存优化未完成，不保证解决高内存占用。
-> ⚠️ Warning: Unofficial modification. The demo is unsigned and not notarized, for testing only, and may be blocked by macOS. Do not install it alongside the official Whisk. The low-memory work is incomplete and does not guarantee lower memory usage.
+> ⚠️ 警告：这是非官方修改版，测试包采用 Ad Hoc 签名，未经公证，仅测试用途，可能被 macOS 拦截；试用前先退出旧版 Whisk；低内存优化未完成，不保证解决高内存占用。
+> ⚠️ Warning: Unofficial modification. The local trial uses an ad hoc signature and is not notarized. Quit the installed Whisk before starting the trial. The low-memory work is incomplete and does not guarantee lower memory usage.
 > 🤖 本仓库内容由 AI 生成。 / This repository is AI-generated.
 
 ## 中文说明
@@ -9,7 +9,7 @@
 ### 基线
 
 - 上游仓库：`https://github.com/nathan-poncet/whisk`
-- 上游版本：`v1.0.3`，提交 `1ebcee1`
+- 上游版本：`v1.0.7`，提交 `e6bf90e`
 - 本仓库分支：`zh-hans`
 - 许可证：GPL-3.0-or-later
 
@@ -24,7 +24,7 @@
    - 新增 `Sources/Whisk/App/CopySoundFeedback.swift`。
    - 新增 `Sources/Whisk/Resources/CopySounds/`，包含 14 个自制短音效和 3 个小米自然音效。
    - `ClipboardController` 只在成功记录新剪贴板内容后触发；暂停记录、来源排除、权限拒绝、Whisk 自身写回时不播放。
-   - 设置中默认开启，可关闭，支持 18 种音效和试听。
+   - 设置中默认开启，可关闭，支持 17 种音效和试听。
 
 3. 低内存修改
    - `Sources/Whisk/App/Views/SourceAppStyle.swift`：来源应用图标先缩至 32×32 再取色，避免完整图标位图长期驻留。
@@ -34,10 +34,10 @@
 
 ### 已知问题
 
-- 完整 XCTest 已由 GitHub CI 通过；实际 RSS 对比尚未完成。
+- v1.0.7 在本地运行 Swift Testing；实际 RSS 对比尚未完成。
 - 低内存修改尚未做实际 RSS 对比，不能承诺解决约 700 MB 常驻占用。
 - demo 为 Ad Hoc 签名、未公证，macOS 可能拦截。
-- Bundle ID 仍为 `com.nathanponcet.whisk`，不要与官方 Whisk 同时安装。
+- 独立试用包使用 `com.liuyicoder.whisk.trial`，普通构建仍使用 `com.nathanponcet.whisk`。
 
 ### 源码结构
 
@@ -51,7 +51,7 @@
 ### Baseline
 
 - Upstream: `https://github.com/nathan-poncet/whisk`
-- Upstream release: `v1.0.3`, commit `1ebcee1`
+- Upstream release: `v1.0.7`, commit `e6bf90e`
 - Branch: `zh-hans`
 - License: GPL-3.0-or-later
 
@@ -66,7 +66,7 @@
    - Added `Sources/Whisk/App/CopySoundFeedback.swift`.
    - Added `Sources/Whisk/Resources/CopySounds/` with 14 original short sounds and 3 Xiaomi nature sounds.
    - `ClipboardController` triggers the sound only after a new clipboard item is successfully recorded; it stays silent when recording is paused, the source is excluded, access is denied, or Whisk itself wrote to the clipboard.
-   - The setting is on by default, can be turned off, and offers 18 sounds with preview.
+   - The setting is on by default, can be turned off, and offers 17 sounds with preview.
 
 3. Low-memory changes
    - `Sources/Whisk/App/Views/SourceAppStyle.swift`: source app icons are sampled at 32×32 before color extraction.
@@ -76,10 +76,10 @@
 
 ### Known issues
 
-- Full XCTest has passed in GitHub CI; real RSS comparisons are not complete.
+- The v1.0.7 trial uses local Swift Testing.
 - No real RSS comparison has been done for the low-memory changes; they do not guarantee fixing the roughly 700 MB resident usage.
 - The demo is Ad Hoc signed and not notarized; macOS may block it.
-- The Bundle ID remains `com.nathanponcet.whisk`; do not install it alongside the official Whisk.
+- The trial uses `com.liuyicoder.whisk.trial`. Regular builds retain `com.nathanponcet.whisk`.
 
 ### Source structure
 

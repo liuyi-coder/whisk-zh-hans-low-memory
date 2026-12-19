@@ -29,22 +29,27 @@ enum HistoryStorage {
     /// installed Whisk without the two writing the same database.
     static let directoryOverride = "WHISK_DATA_DIR"
 
-    /// `~/Library/Application Support/Whisk`, unless the environment points
-    /// elsewhere.
+    /// The trial always uses its own directory, even if an override is inherited.
     static func defaultDirectory(
         fileManager: FileManager = .default,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> URL {
-        if let override = environment[directoryOverride], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
+        #if !WHISK_TRIAL
+            if let override = environment[directoryOverride], !override.isEmpty {
+                return URL(fileURLWithPath: override, isDirectory: true)
+            }
+        #endif
         let base = try fileManager.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
         )
-        return base.appendingPathComponent("Whisk", isDirectory: true)
+        #if WHISK_TRIAL
+            return base.appendingPathComponent(TrialLaunch.directory, isDirectory: true)
+        #else
+            return base.appendingPathComponent("Whisk", isDirectory: true)
+        #endif
     }
 
     static func open(

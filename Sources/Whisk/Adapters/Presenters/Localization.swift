@@ -1,5 +1,18 @@
 import Foundation
 
+extension Bundle {
+    // A packaged app embeds the resources under Contents/Resources. The
+    // native SwiftPM accessor otherwise falls back to the build directory.
+    static let whiskResources: Bundle = {
+        if let url = Bundle.main.url(forResource: "Whisk_Whisk", withExtension: "bundle"),
+            let packaged = Bundle(url: url)
+        {
+            return packaged
+        }
+        return .module
+    }()
+}
+
 enum AppLanguage: String, CaseIterable, Identifiable {
     case simplifiedChinese = "zh-Hans"
     case english = "en"
@@ -13,7 +26,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     var usesSimplifiedChinese: Bool {
         if self == .simplifiedChinese { return true }
         guard self == .system else { return false }
-        return Bundle.module.preferredLocalizations.first == AppLanguage.simplifiedChinese.rawValue
+        return Bundle.whiskResources.preferredLocalizations.first == AppLanguage.simplifiedChinese.rawValue
     }
 
     var label: String {
@@ -37,7 +50,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 /// so translated text does not depend on a network translation service.
 func localized(_ key: String.LocalizationValue, language: AppLanguage = .stored()) -> String {
     guard language != .system,
-        let stringsURL = Bundle.module.url(
+        let stringsURL = Bundle.whiskResources.url(
             forResource: "Localizable",
             withExtension: "strings",
             subdirectory: nil,
@@ -45,7 +58,7 @@ func localized(_ key: String.LocalizationValue, language: AppLanguage = .stored(
         ),
         let bundle = Bundle(url: stringsURL.deletingLastPathComponent())
     else {
-        return String(localized: key, bundle: .module)
+        return String(localized: key, bundle: .whiskResources)
     }
     return String(localized: key, bundle: bundle, locale: Locale(identifier: language.rawValue))
 }

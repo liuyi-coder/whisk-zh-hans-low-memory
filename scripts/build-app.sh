@@ -18,7 +18,17 @@ BUNDLE_ID="com.nathanponcet.whisk"
 APP_STORE="${APP_STORE:-0}"
 WHISK_LOCALIZED="${WHISK_LOCALIZED:-0}"
 
+APP_NAME="Whisk"
 SWIFT_FLAGS=()
+if [ "${WHISK_TRIAL:-0}" = "1" ]; then
+  WHISK_LOCALIZED=1
+  BUNDLE_ID="com.liuyicoder.whisk.trial"
+  APP_NAME="Whisk Trial"
+  SWIFT_FLAGS+=( -Xswiftc -DWHISK_TRIAL )
+  if [ -n "${SDKROOT:-}" ]; then
+    SWIFT_FLAGS+=( --sdk "$SDKROOT" --build-system native )
+  fi
+fi
 if [ "$APP_STORE" = "1" ]; then
   SWIFT_FLAGS=(-Xswiftc -DAPP_STORE)
 fi
@@ -40,7 +50,7 @@ else
   BINARY=".build/release/Whisk"
 fi
 
-APP="dist/Whisk.app"
+APP="dist/${APP_NAME}.app"
 rm -rf dist
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/Whisk"
@@ -51,7 +61,18 @@ cp Packaging/PrivacyInfo.xcprivacy "$APP/Contents/Resources/PrivacyInfo.xcprivac
 # bundled icons from Contents/Resources.
 RESOURCE_BUNDLE="$(dirname "$BINARY")/Whisk_Whisk.bundle"
 if [ -d "$RESOURCE_BUNDLE" ]; then
-  cp -R "$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
+  if [ -f "$RESOURCE_BUNDLE/Info.plist" ]; then
+    CONTENTS="$APP/Contents/Resources/Whisk_Whisk.bundle/Contents"
+    mkdir -p "$CONTENTS/Resources"
+    cp -R "$RESOURCE_BUNDLE/." "$CONTENTS/Resources/"
+    mv "$CONTENTS/Resources/Info.plist" "$CONTENTS/"
+    if [ -d "$CONTENTS/Resources/zh-hans.lproj" ]; then
+      mv "$CONTENTS/Resources/zh-hans.lproj" "$CONTENTS/zh-temp"
+      mv "$CONTENTS/zh-temp" "$CONTENTS/Resources/zh-Hans.lproj"
+    fi
+  else
+    cp -R "$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
+  fi
   # Some toolchains write a CFBundleExecutable into the resource bundle's
   # plist; App Store validation then looks for that file (ITMS-90261).
   /usr/libexec/PlistBuddy -c "Delete :CFBundleExecutable" \
@@ -99,9 +120,9 @@ cat > "$APP/Contents/Info.plist" << PLIST
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleName</key>
-    <string>Whisk</string>
+    <string>${APP_NAME}</string>
     <key>CFBundleDisplayName</key>
-    <string>Whisk</string>
+    <string>${APP_NAME}</string>
     <key>CFBundleIdentifier</key>
     <string>${BUNDLE_ID}</string>
     <key>CFBundleExecutable</key>

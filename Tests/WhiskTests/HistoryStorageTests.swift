@@ -29,7 +29,11 @@ import Testing
     @Test func the_default_directory_is_whisk_under_application_support() throws {
         let directory = try HistoryStorage.defaultDirectory(environment: [:])
 
-        #expect(directory.lastPathComponent == "Whisk")
+        #if WHISK_TRIAL
+            #expect(directory.lastPathComponent == TrialLaunch.directory)
+        #else
+            #expect(directory.lastPathComponent == "Whisk")
+        #endif
         #expect(directory.deletingLastPathComponent().lastPathComponent == "Application Support")
     }
 
@@ -37,8 +41,13 @@ import Testing
         let elsewhere = try HistoryStorage.defaultDirectory(environment: ["WHISK_DATA_DIR": "/tmp/whisk-under-test"])
         let blank = try HistoryStorage.defaultDirectory(environment: ["WHISK_DATA_DIR": ""])
 
-        #expect(elsewhere.path == "/tmp/whisk-under-test")
-        #expect(blank.lastPathComponent == "Whisk")
+        #if WHISK_TRIAL
+            #expect(elsewhere == blank)
+            #expect(blank.lastPathComponent == TrialLaunch.directory)
+        #else
+            #expect(elsewhere.path == "/tmp/whisk-under-test")
+            #expect(blank.lastPathComponent == "Whisk")
+        #endif
     }
 
     @Test func a_legacy_import_that_cannot_be_retired_is_logged_and_the_index_stays() throws {

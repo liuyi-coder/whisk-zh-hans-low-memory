@@ -8,6 +8,45 @@ live in the commit history.
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-11-19
+
+### Fixed
+- Where macOS asks before an app reads the clipboard, Whisk asks for
+  access at every launch until it is allowed, in a window of its own: the
+  two steps macOS leaves to you, its question over them, and a
+  confirmation the moment Whisk is set to Allow — or at the next launch,
+  when System Settings reopens the app. The request used to sit behind a
+  button of the welcome window, on the very first launch only.
+- Where macOS asks before an app reads the clipboard, asking for access
+  now works whatever the clipboard holds: macOS stayed silent, and Whisk
+  was missing from Paste from Other Apps, when nothing had been copied yet
+  or when the clipboard held an image. With nothing copied yet, macOS asks
+  at the first copy.
+
+## [1.0.6] - 2026-11-12
+
+### Fixed
+- The panel draws a long history faster: the cards out of sight no longer
+  cost one placeholder each, so a search result or a selection move
+  appears in about half the time with well over a thousand cards.
+
+## [1.0.5] - 2026-11-12
+
+### Fixed
+- Copying an enormous text (a whole page's source, a multi-megabyte log)
+  no longer freezes Whisk, at launch included: a card shows the beginning
+  of a long text, and the large preview stops at 100,000 characters and
+  says so. What is pasted, dragged or saved is still the whole text.
+- Searching a long history keeps up with the typing: each keystroke took
+  two to four times longer than it does now.
+
+## [1.0.4] - 2026-11-12
+
+### Fixed
+- Moving through a long history no longer lags: with well over a thousand
+  cards, each arrow key or pointer move re-read every text in the history
+  before the panel could follow.
+
 ## [1.0.3] - 2026-10-21
 
 ### Fixed
@@ -416,7 +455,11 @@ live in the commit history.
 - Rich previews and syntax highlighting.
 - The hot key and the synthetic paste follow the keyboard layout.
 
-[Unreleased]: https://github.com/nathan-poncet/whisk/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/nathan-poncet/whisk/compare/v1.0.7...HEAD
+[1.0.7]: https://github.com/nathan-poncet/whisk/compare/v1.0.6...v1.0.7
+[1.0.6]: https://github.com/nathan-poncet/whisk/compare/v1.0.5...v1.0.6
+[1.0.5]: https://github.com/nathan-poncet/whisk/compare/v1.0.4...v1.0.5
+[1.0.4]: https://github.com/nathan-poncet/whisk/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/nathan-poncet/whisk/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/nathan-poncet/whisk/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/nathan-poncet/whisk/compare/v1.0.0...v1.0.1

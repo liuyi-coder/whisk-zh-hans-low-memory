@@ -141,7 +141,11 @@ final class GeneralSettingsStore: ObservableObject {
         checkForUpdates =
             defaults.object(forKey: "checkForUpdates") == nil ? true : defaults.bool(forKey: "checkForUpdates")
         vimNavigation = defaults.bool(forKey: "vimNavigation")
-        linkPreviews = defaults.object(forKey: "linkPreviews") == nil ? true : defaults.bool(forKey: "linkPreviews")
+        #if WHISK_TRIAL
+            linkPreviews = defaults.bool(forKey: "linkPreviews")
+        #else
+            linkPreviews = defaults.object(forKey: "linkPreviews") == nil ? true : defaults.bool(forKey: "linkPreviews")
+        #endif
         cardSize = CardSize(rawValue: defaults.string(forKey: "cardSize") ?? "") ?? .medium
         let copySoundOption =
             CopySoundOption(rawValue: defaults.string(forKey: "copySoundOption") ?? "") ?? .tick
