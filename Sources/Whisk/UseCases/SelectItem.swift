@@ -16,16 +16,25 @@ struct SelectItem<Board: Pasteboard, Time: Clock, Store: HistoryStore> {
     /// plain paste was asked for — or a rewritten stand-in for it, which
     /// travels without formatting and leaves the item as it was.
     func callAsFunction(
-        _ id: UUID, in history: History, plain: Bool = false, writing replacement: Payload? = nil
+        _ id: UUID, in history: History, plain: Bool = false, writing replacement: Payload? = nil,
+        retaining retainedIDs: Set<UUID> = []
     ) throws -> History {
         guard let item = history.items.first(where: { $0.id == id }) else { return history }
         if let replacement {
             pasteboard.write(replacement, rtf: nil)
         } else {
-            pasteboard.write(item.payload, rtf: plain ? nil : item.rtf)
+            var payload = item.payload
+            if case .image(let image) = payload, image.inlineData == nil {
+                guard let data = try store.loadImageData(for: id) else {
+                    throw HistoryStoreError.unreadable("image data missing for \(id)")
+                }
+                payload = .image(data)
+            }
+            let rtf = plain ? nil : (item.rtf ?? (item.hasRTF ? try? store.loadRTFData(for: id) : nil))
+            pasteboard.write(payload, rtf: rtf)
         }
         let next = history.selecting(id, at: clock.now())
-        try store.save(next.items)
+        try store.save(next.items, retaining: retainedIDs)
         return next
     }
 }

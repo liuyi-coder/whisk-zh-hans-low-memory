@@ -97,7 +97,7 @@ struct SettingsView: View {
                     SettingsRowLabel(localized("Copy sound"), symbol: "music.note", tint: .orange)
                     Spacer()
                     Button {
-                        copySoundFeedback?.play(general.copySound.option)
+                        copySoundFeedback?.preview(general.copySound.option)
                     } label: {
                         Image(systemName: "play.circle")
                             .font(.system(size: 16))
@@ -110,7 +110,7 @@ struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!general.copySound.isEnabled)
             .onChange(of: general.copySound.option) { _, option in
-                copySoundFeedback?.play(option)
+                copySoundFeedback?.preview(option)
             }
         } header: {
             Text(localized("Copy feedback"))

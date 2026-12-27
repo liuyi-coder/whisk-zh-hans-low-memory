@@ -42,6 +42,7 @@ enum ArrowDirection {
 /// drives. A storage failure is logged and the in-memory state keeps
 /// working.
 final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistoryStore, Log: Logger> {
+    private var panelIsVisible = true
     private var history: History
     private var query = ""
     private var activeSourceKeys: Set<String> = []
@@ -86,15 +87,18 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     /// The history as it stood before each deletion, clear or edit, newest
     /// last; a session's worth, since pins and pastes lose nothing.
     private var undoStack: [History] = []
+    private var cachedUndoRetainedIDs: Set<UUID> = []
     private static var undoDepth: Int { 20 }
     private let enforceRetention: EnforceRetention<Store>
     private let filterHistory = FilterHistory()
     private let presenter: HistoryPresenter
+    private let store: Store
     private let clock: Time
     private let pasteboard: Board
     private let logger: Log
     private let present: (HistoryViewState) -> Void
     private let copySound: @Sendable (CopySoundOption) -> Void
+    private let onBackgroundImageCaptured: (UUID) -> Void
 
     /// The retention policy shapes the history from the first load: a
     /// history rebuilt at the default capacity would evict what a roomier
@@ -106,14 +110,17 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
         retention: RetentionPolicy = .standard,
         presenter: HistoryPresenter = HistoryPresenter(),
         copySound: @escaping @Sendable (CopySoundOption) -> Void = { _ in },
+        onBackgroundImageCaptured: @escaping (UUID) -> Void = { _ in },
         logger: Log,
         present: @escaping (HistoryViewState) -> Void
     ) {
+        self.store = store
         self.clock = clock
         self.presenter = presenter
         self.pasteboard = pasteboard
         self.logger = logger
         self.copySound = copySound
+        self.onBackgroundImageCaptured = onBackgroundImageCaptured
         self.present = present
         self.retention = retention
         presentedAccess = pasteboard.access
@@ -141,7 +148,11 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
         }
         if pasteboard.access != presentedAccess {
             presentedAccess = pasteboard.access
-            refresh()
+            if panelIsVisible {
+                refresh()
+            } else {
+                present(HistoryPresenter.sleepingState(for: presentedAccess, hotCards: currentHotCards()))
+            }
         }
         if isPaused {
             // Consume changes so nothing copied during the pause is
@@ -149,9 +160,21 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
             _ = pasteboard.readIfChanged()
         } else {
             let before = history
-            mutate { try capture(into: $0, excluding: excludedBundleIDs) }
-            if history.items != before.items, copySoundSettings.isEnabled {
-                copySound(copySoundSettings.option)
+            mutate(
+                { try capture(into: $0, excluding: excludedBundleIDs, retaining: undoRetainedIDs) },
+                beforeRefresh: {
+                    if self.history.items != before.items, self.copySoundSettings.isEnabled {
+                        self.copySound(self.copySoundSettings.option)
+                    }
+                }
+            )
+            if history.items != before.items,
+                !panelIsVisible,
+                let newest = history.items.first,
+                newest.id != before.items.first?.id,
+                case .image = newest.payload
+            {
+                onBackgroundImageCaptured(newest.id)
             }
         }
         guard retention.maxAge != nil, clock.now() >= nextExpiry else { return }
@@ -170,7 +193,11 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     func requestClipboardAccess() {
         askSystemForAccess()
         presentedAccess = pasteboard.access
-        refresh()
+        if panelIsVisible {
+            refresh()
+        } else {
+            present(HistoryPresenter.sleepingState(for: presentedAccess, hotCards: currentHotCards()))
+        }
     }
 
     /// Withdraws a request still waiting for the first copy.
@@ -215,7 +242,7 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     private func enforceRetentionNow() {
         let previous = history
         do {
-            history = try enforceRetention(history, policy: retention, now: clock.now())
+            history = try enforceRetention(history, policy: retention, now: clock.now(), retaining: undoRetainedIDs)
         } catch {
             logger.log("storage failure — \(error)")
         }
@@ -239,8 +266,7 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     func activate(at index: Int) -> Bool {
         let items = visibleItems
         guard items.indices.contains(index) else { return false }
-        select(items[index].id)
-        return true
+        return select(items[index].id)
     }
 
     func search(_ newQuery: String) {
@@ -276,8 +302,10 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
         refresh()
     }
 
-    func select(_ id: UUID, plain: Bool = false) {
-        mutate { try selectItem(id, in: $0, plain: plain) }
+    @discardableResult
+    func select(_ id: UUID, plain: Bool = false) -> Bool {
+        guard history.items.contains(where: { $0.id == id }) else { return false }
+        return mutate { try selectItem(id, in: $0, plain: plain, retaining: undoRetainedIDs) }
     }
 
     /// Puts a rewritten copy of the card's text on the pasteboard. False
@@ -289,7 +317,7 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
             let text = item.payload.transformableText,
             let rewritten = transform.apply(to: text)
         else { return false }
-        mutate { try selectItem(id, in: $0, writing: .text(rewritten)) }
+        mutate { try selectItem(id, in: $0, writing: .text(rewritten), retaining: undoRetainedIDs) }
         return true
     }
 
@@ -437,8 +465,7 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     @discardableResult
     func activateSelected(plain: Bool = false) -> Bool {
         guard let id = selectedID ?? visibleItems.first?.id else { return false }
-        select(id, plain: plain)
-        return true
+        return select(id, plain: plain)
     }
 
     /// Queues the highlighted card, or removes it when already queued; the
@@ -466,9 +493,25 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
         while !pasteStack.isEmpty {
             let id = pasteStack.removeFirst()
             if let item = history.items.first(where: { $0.id == id }) {
-                pasteboard.write(item.payload, rtf: item.rtf)
-                refresh()
-                return true
+                do {
+                    var payload = item.payload
+                    if case .image(let image) = payload, image.inlineData == nil {
+                        guard let data = try store.loadImageData(for: id) else {
+                            logger.log("image data missing for \(id)")
+                            refresh()
+                            return false
+                        }
+                        payload = .image(data)
+                    }
+                    let rtf = item.rtf ?? (item.hasRTF ? try? store.loadRTFData(for: id) : nil)
+                    pasteboard.write(payload, rtf: rtf)
+                    refresh()
+                    return true
+                } catch {
+                    logger.log("could not load image — \(error)")
+                    refresh()
+                    return false
+                }
             }
         }
         refresh()
@@ -476,7 +519,7 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     }
 
     func togglePin(_ id: UUID) {
-        mutate { try togglePinItem(id, in: $0) }
+        mutate { try togglePinItem(id, in: $0, retaining: undoRetainedIDs) }
     }
 
     func togglePinSelected() {
@@ -499,7 +542,7 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
             }
         }
         remember()
-        mutate { try deleteItem(id, in: $0) }
+        mutate { try deleteItem(id, in: $0, retaining: undoRetainedIDs) }
     }
 
     func deleteSelected() {
@@ -509,19 +552,19 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
 
     func clear() {
         remember()
-        mutate { try clearUnpinned($0) }
+        mutate { try clearUnpinned($0, retaining: undoRetainedIDs) }
     }
 
     /// Replaces a card's text with what the user rewrote.
     func edit(_ id: UUID, text: String) {
         remember()
-        mutate { try editItem(id, text: text, in: $0) }
+        mutate { try editItem(id, text: text, in: $0, retaining: undoRetainedIDs) }
     }
 
     /// Removes every unpinned card copied from one application.
     func deleteAll(fromSource key: String) {
         remember()
-        mutate { try deleteMatching({ $0.source?.filterKey == key }, in: $0) }
+        mutate { try deleteMatching({ $0.source?.filterKey == key }, in: $0, retaining: undoRetainedIDs) }
     }
 
     /// Puts the history back as it stood before the last deletion, clear
@@ -529,8 +572,17 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
     @discardableResult
     func undo() -> Bool {
         guard let previous = undoStack.popLast() else { return false }
-        mutate { _ in try restoreHistory(previous) }
-        return true
+        refreshUndoRetainedIDs()
+        if mutate({ _ in try restoreHistory(previous, retaining: undoRetainedIDs) }) { return true }
+        undoStack.append(previous)
+        refreshUndoRetainedIDs()
+        return false
+    }
+
+    private var undoRetainedIDs: Set<UUID> { cachedUndoRetainedIDs }
+
+    private func refreshUndoRetainedIDs() {
+        cachedUndoRetainedIDs = Set(undoStack.flatMap { $0.items.map(\.id) })
     }
 
     private func remember() {
@@ -538,9 +590,37 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
         if undoStack.count > Self.undoDepth {
             undoStack.removeFirst()
         }
+        refreshUndoRetainedIDs()
+    }
+
+    func panelDidClose() {
+        panelIsVisible = false
+        cachedVisible.removeAll()
+        cachedChips.removeAll()
+        presentedAccess = pasteboard.access
+        // Keep the lightweight presenter text/highlight cache and the first
+        // screen of cards mounted so reopening does not rebuild glass layers
+        // or recompute thousands of text previews.
+        present(HistoryPresenter.sleepingState(for: presentedAccess, hotCards: currentHotCards()))
+    }
+
+    private func currentHotCards() -> [CardViewState] {
+        guard presentedAccess == .granted else { return [] }
+        let hotItems = Array(history.items.prefix(HistoryPresenter.hotCardLimit))
+        guard !hotItems.isEmpty else { return [] }
+        return presenter.present(
+            items: hotItems,
+            query: "",
+            now: clock.now(),
+            selectedID: nil,
+            stack: pasteStack,
+            filters: .empty,
+            clipboardAccess: presentedAccess
+        ).cards
     }
 
     func panelWillShow() {
+        panelIsVisible = true
         query = ""
         activeSourceKeys = []
         activeCategories = []
@@ -640,19 +720,27 @@ final class ClipboardController<Board: Pasteboard, Time: Clock, Store: HistorySt
         cachedVisible
     }
 
-    private func mutate(_ transform: (History) throws -> History) {
+    @discardableResult
+    private func mutate(
+        _ transform: (History) throws -> History,
+        beforeRefresh: (() -> Void)? = nil
+    ) -> Bool {
         let previous = history
         do {
             history = try transform(history)
         } catch {
             logger.log("storage failure — \(error)")
+            return false
         }
-        guard history != previous else { return }
+        guard history != previous else { return true }
         nextExpiry = .distantPast
+        beforeRefresh?()
         refresh()
+        return true
     }
 
     private func refresh() {
+        guard panelIsVisible else { return }
         // App keys survive as long as the app exists in the history at all.
         activeSourceKeys = activeSourceKeys.filter { key in
             history.items.contains { $0.source?.filterKey == key }

@@ -27,9 +27,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stateStore: HistoryViewStateStore?
     private var clipboard: Controller?
     private var pollTimer: Timer?
+    private var pollingActivity: NSObjectProtocol?
+    private var pollingLowLatency: Bool?
+
+    private static let activePollingInterval: TimeInterval = 0.08
+    private static let idlePollingInterval: TimeInterval = 0.25
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = openStore()
+        ImageDataAccess.setLoader { id in
+            do { return try store.loadImageData(for: id) } catch {
+                NSLog("Whisk: could not load image — %@", String(describing: error)); return nil
+            }
+        }
+        ImageDataAccess.setThumbnailHandlers(
+            loader: { id in
+                do { return try store.loadThumbnailData(for: id) } catch {
+                    NSLog("Whisk: could not load thumbnail — %@", String(describing: error)); return nil
+                }
+            },
+            saver: { id, data in
+                do { try store.saveThumbnailData(data, for: id) } catch {
+                    NSLog("Whisk: could not save thumbnail — %@", String(describing: error))
+                }
+            }
+        )
         let stateStore = HistoryViewStateStore()
         let clipboard = ClipboardController(
             pasteboard: AppKitPasteboard(beforeAsking: { NSApp.activate(ignoringOtherApps: true) }),
@@ -39,12 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             copySound: { [copySoundFeedback] option in
                 copySoundFeedback.play(option)
             },
+            onBackgroundImageCaptured: { id in
+                ItemCardView.prewarmThumbnail(id: id)
+            },
             logger: logger,
         ) { state in
             stateStore.update(state)
         }
         self.stateStore = stateStore
         self.clipboard = clipboard
+        clipboard.panelDidClose()
 
         // Filtering re-renders a screenful of glass cards, so keystrokes
         // coalesce: only the last query of a typing burst runs.
@@ -91,6 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clipboard.applyRetention(generalSettings.policy)
         clipboard.applyExclusions(generalSettings.excludedBundleIDs)
         clipboard.applyCopySound(generalSettings.copySound)
+        if generalSettings.copySound.isEnabled {
+            copySoundFeedback.preload(generalSettings.copySound.option)
+        } else {
+            copySoundFeedback.stop()
+        }
         LinkPreviewStore.shared.setEnabled(generalSettings.linkPreviews)
         stateStore.configureCards(side: generalSettings.cardSize.side)
         clipboard.setLayoutDirection(
@@ -104,10 +135,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.clipboard?.applyRetention(self.generalSettings.policy)
                 self.clipboard?.applyExclusions(self.generalSettings.excludedBundleIDs)
                 self.clipboard?.applyCopySound(self.generalSettings.copySound)
+                if self.generalSettings.copySound.isEnabled {
+                    self.copySoundFeedback.preload(self.generalSettings.copySound.option)
+                } else {
+                    self.copySoundFeedback.stop()
+                }
                 LinkPreviewStore.shared.setEnabled(self.generalSettings.linkPreviews)
                 self.stateStore?.configureCards(side: self.generalSettings.cardSize.side)
+                if let clipboard = self.clipboard {
+                    self.reconfigurePolling(clipboard: clipboard)
+                }
             }
-        startPolling(clipboard)
+        reconfigurePolling(clipboard: clipboard)
 
         if Distribution.current.checksForUpdates, generalSettings.checkForUpdates {
             updateChecker.checkNow()
@@ -117,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 LaunchPrompt.atLaunch(
                     access: clipboard.clipboardAccess, welcomeSeen: welcomeSeen,
                     accessWasAsked: UserDefaults.standard.bool(forKey: Self.accessAskedKey)))
+            scheduleThumbnailBackfill(store: store)
         }
 
         if CommandLine.arguments.contains("--show-panel") {
@@ -140,6 +180,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Launch never fails on storage: HistoryStorage recovers from a
     /// database that will not open, and an unreachable Application
     /// Support leaves the session running in memory.
+    /// Silently generates missing 480 px thumbnails for legacy image rows one
+    /// at a time on a background queue so launch is never blocked and peak
+    /// memory stays tiny.
+    private func scheduleThumbnailBackfill(store: AnyHistoryStore) {
+        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 2.0) {
+            let missing: [UUID]
+            do {
+                missing = try store.imageIDsMissingThumbnails()
+            } catch {
+                return
+            }
+            for id in missing {
+                autoreleasepool {
+                    if let existing = try? store.loadThumbnailData(for: id), !existing.isEmpty {
+                        return
+                    }
+                    guard let original = try? store.loadImageData(for: id),
+                        let thumb = SQLiteHistoryStore.generateThumbnail(from: original)
+                    else { return }
+                    try? store.saveThumbnailData(thumb, for: id)
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+    }
+
     private func openStore() -> AnyHistoryStore {
         do {
             return HistoryStorage.open(in: try HistoryStorage.defaultDirectory(), log: logger.log)
@@ -176,12 +242,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startPolling(_ clipboard: Controller) {
-        let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
+    func applicationWillTerminate(_ notification: Notification) {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        if let activity = pollingActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            pollingActivity = nil
+        }
+        pollingLowLatency = nil
+    }
+
+    private func reconfigurePolling(clipboard: Controller) {
+        let lowLatency = !isPaused && generalSettings.copySound.isEnabled
+        if pollTimer != nil, pollingLowLatency == lowLatency {
+            return
+        }
+        pollTimer?.invalidate()
+        pollTimer = nil
+        if let activity = pollingActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            pollingActivity = nil
+        }
+        let interval = lowLatency ? Self.activePollingInterval : Self.idlePollingInterval
+        if lowLatency {
+            pollingActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Monitor system pasteboard for timely copy confirmation feedback"
+            )
+        }
+        let timer = Timer(timeInterval: interval, repeats: true) { _ in
             clipboard.pollTick()
         }
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
+        pollingLowLatency = lowLatency
     }
 
     private func configureStatusItem() {
@@ -210,6 +304,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             systemSymbolName: isPaused ? "pause.circle" : "doc.on.clipboard",
             accessibilityDescription: "Whisk"
         )
+        if let clipboard {
+            reconfigurePolling(clipboard: clipboard)
+        }
     }
 
     private func presentMenu() {

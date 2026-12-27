@@ -18,19 +18,20 @@ struct CodeToken: Equatable {
 /// Language-agnostic tokenization for code previews. Whether text *is*
 /// code is the kernel's call (`Payload.category`); coloring it is ours.
 enum CodeHighlighter {
-    static func tokens(in text: String) -> [CodeToken] {
+    static func tokens(in text: String, limit: Int = 4000) -> [CodeToken] {
         // Previews show a handful of lines; tokenizing megabytes of a
         // copied file would be wasted work.
-        let scanned = String(text.prefix(4000))
+        let scanned = String(text.prefix(limit))
         let range = NSRange(scanned.startIndex..., in: scanned)
-        var claimed: [NSRange] = []
+        var claimed = [Bool](repeating: false, count: range.length)
         var result: [CodeToken] = []
         for (kind, pattern) in passes {
             guard let pattern else { continue }
             pattern.enumerateMatches(in: scanned, range: range) { match, _, _ in
                 guard let found = match?.range, found.length > 0 else { return }
-                guard !claimed.contains(where: { NSIntersectionRange($0, found).length > 0 }) else { return }
-                claimed.append(found)
+                let indices = found.location..<(found.location + found.length)
+                guard !indices.contains(where: { claimed[$0] }) else { return }
+                for index in indices { claimed[index] = true }
                 result.append(CodeToken(kind: kind, start: found.location, length: found.length))
             }
         }

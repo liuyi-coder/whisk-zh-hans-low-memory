@@ -74,11 +74,11 @@ private func sampleItems() throws -> [ClipboardItem] {
         let items = try sampleItems()
 
         try store.save(items)
-        #expect(try store.load() == items)
+        #expect(try store.load() == (gateway == .sqlite ? items.map { $0.detachingPersistedBlobs() } : items))
 
         let reordered = [items[2], items[0]]
         try store.save(reordered)
-        #expect(try store.load() == reordered)
+        #expect(try store.load() == (gateway == .sqlite ? reordered.map { $0.detachingPersistedBlobs() } : reordered))
     }
 
     @Test(arguments: StoreGateway.allCases)
@@ -99,7 +99,7 @@ private func sampleItems() throws -> [ClipboardItem] {
         try store.save(items)
         try store.save([items[0]])
 
-        #expect(try store.load() == [items[0]])
+        #expect(try store.load() == (gateway == .sqlite ? [items[0].detachingPersistedBlobs()] : [items[0]]))
     }
 
     @Test(arguments: StoreGateway.persistent)
@@ -110,11 +110,27 @@ private func sampleItems() throws -> [ClipboardItem] {
 
         try harness.makeStore().save(items)
 
-        #expect(try harness.makeStore().load() == items)
+        #expect(try harness.makeStore().load() == items.map { $0.detachingPersistedBlobs() })
     }
 }
 
 @Suite struct SQLiteHistoryStoreSpecifics {
+    @Test func existing_images_are_not_reinserted_when_saving_or_updating_source() throws {
+        let harness = StoreHarness(.sqlite)
+        defer { harness.tearDown() }
+        let store = try harness.makeStore()
+        let original = anItem(.image(Data(repeating: 0x42, count: 8192)), from: "Old", bundle: "test.old")
+        try store.save([original])
+        try sabotage(
+            harness.databaseURL,
+            "CREATE TRIGGER refuse_reinsert BEFORE INSERT ON content BEGIN SELECT RAISE(ABORT, 'reinsert'); END")
+
+        try store.save([original])
+        let updated = original.copied(at: date(ms: 2000), from: SourceApp(name: "New", bundleID: "test.new"))
+        try store.save([updated])
+        #expect(try store.load() == [updated])
+    }
+
     @Test func duplicate_content_keeps_pin_and_identity_but_persists_latest_known_app() throws {
         let harness = StoreHarness(.sqlite)
         defer { harness.tearDown() }
@@ -249,6 +265,92 @@ private func sampleItems() throws -> [ClipboardItem] {
             refused.databaseURL,
             "CREATE TRIGGER refuse BEFORE INSERT ON ordering BEGIN SELECT RAISE(ABORT, 'refused'); END")
         #expect(throws: HistoryStoreError.self) { try refusedStore.save([anItem(.text("x"))]) }
+    }
+
+    @Test func incremental_save_skips_unchanged_content_and_preserves_order_on_prepend_and_move_to_top() throws {
+        let harness = StoreHarness(.sqlite)
+        defer { harness.tearDown() }
+        let store = try SQLiteHistoryStore(databaseURL: harness.databaseURL)
+        let a = anItem(.text("alpha"), at: date(ms: 1_000))
+        let b = anItem(.text("beta"), at: date(ms: 2_000))
+        let c = anItem(.text("gamma"), at: date(ms: 3_000))
+        try store.save([c, b, a])
+        #expect(try store.load() == [c, b, a])
+
+        // Guard against full-table deletes or redundant content updates during incremental prepend & move-to-top.
+        try sabotage(
+            harness.databaseURL,
+            """
+            CREATE TRIGGER refuse_content_update BEFORE UPDATE ON content
+            BEGIN SELECT RAISE(ABORT, 'unexpected content update'); END;
+            CREATE TRIGGER refuse_ordering_delete BEFORE DELETE ON ordering
+            BEGIN SELECT RAISE(ABORT, 'unexpected ordering delete'); END;
+            """)
+
+        // Repeated identical save does zero content updates and zero ordering deletes.
+        try store.save([c, b, a])
+        #expect(try store.load() == [c, b, a])
+
+        // Incremental prepend of a new item.
+        let d = anItem(.text("delta"), at: date(ms: 4_000))
+        try store.save([d, c, b, a])
+        #expect(try SQLiteHistoryStore(databaseURL: harness.databaseURL).load() == [d, c, b, a])
+
+        // Incremental move-to-top of an existing item with refreshed timestamp.
+        let movedA = a.copied(at: date(ms: 5_000))
+        try store.save([movedA, d, c, b])
+        #expect(try SQLiteHistoryStore(databaseURL: harness.databaseURL).load() == [movedA, d, c, b])
+    }
+
+    @Test func deleting_with_retained_id_keeps_content_for_undo_and_next_launch_cleans_orphan() throws {
+        let harness = StoreHarness(.sqlite)
+        defer { harness.tearDown() }
+        let store = try SQLiteHistoryStore(databaseURL: harness.databaseURL)
+        let image = anItem(.image(Data([0x89, 0x50, 0x4E, 0x47, 0x0D])), at: date(ms: 1_000))
+        let text = anItem(.text("kept"), at: date(ms: 2_000))
+        try store.save([text, image])
+        let loaded = try store.load()
+        let detachedImage = loaded[1]
+
+        // Delete image from active ordering while retaining its id for undo.
+        try store.save([text], retaining: [image.id])
+        #expect(try store.loadImageData(for: image.id) != nil)
+
+        // Restoring the detached image via undo succeeds without re-supplying inline blob data.
+        try store.save([text, detachedImage], retaining: [])
+        #expect(try store.load().map(\.id) == [text.id, image.id])
+
+        // Delete again while retaining, then simulate relaunch: fresh load cleans up the orphan.
+        try store.save([text], retaining: [image.id])
+        let relaunched = try SQLiteHistoryStore(databaseURL: harness.databaseURL)
+        #expect(try relaunched.load().map(\.id) == [text.id])
+        #expect(try relaunched.loadImageData(for: image.id) == nil)
+    }
+
+    @Test func saving_before_load_and_recovering_after_rollback_keeps_cache_consistent() throws {
+        let harness = StoreHarness(.sqlite)
+        defer { harness.tearDown() }
+        let store = try SQLiteHistoryStore(databaseURL: harness.databaseURL)
+        let first = anItem(.text("first"), at: date(ms: 1_000))
+        let second = anItem(.text("second"), at: date(ms: 2_000))
+
+        // Save before any load() populates snapshot and persists cleanly.
+        try store.save([first])
+        try store.save([second, first])
+        #expect(try SQLiteHistoryStore(databaseURL: harness.databaseURL).load() == [second, first])
+
+        // Force a rollback mid-save and verify cache is invalidated rather than polluted.
+        try sabotage(
+            harness.databaseURL,
+            "CREATE TRIGGER refuse_insert BEFORE INSERT ON content BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        let third = anItem(.text("third"), at: date(ms: 3_000))
+        #expect(throws: HistoryStoreError.self) {
+            try store.save([third, second, first])
+        }
+
+        try sabotage(harness.databaseURL, "DROP TRIGGER refuse_insert")
+        try store.save([third, second, first])
+        #expect(try SQLiteHistoryStore(databaseURL: harness.databaseURL).load() == [third, second, first])
     }
 
     private struct RawSQLFailure: Error {}

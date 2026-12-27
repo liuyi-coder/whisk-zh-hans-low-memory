@@ -11,11 +11,13 @@ struct EditItem<Store: HistoryStore> {
         self.store = store
     }
 
-    func callAsFunction(_ id: UUID, text: String, in history: History) throws -> History {
+    func callAsFunction(_ id: UUID, text: String, in history: History, retaining retainedIDs: Set<UUID> = []) throws
+        -> History
+    {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return history }
         let next = history.replacingPayload(of: id, with: Self.payload(for: text))
         guard next != history else { return history }
-        try store.save(next.items)
+        try store.save(next.items, retaining: retainedIDs)
         return next
     }
 

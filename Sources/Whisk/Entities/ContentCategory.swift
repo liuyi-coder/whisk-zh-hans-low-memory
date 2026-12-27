@@ -33,12 +33,14 @@ extension Payload {
     /// Scoring heuristic, deliberately approximate: this classifies a card,
     /// it does not parse a language.
     static func readsAsCode(_ text: String) -> Bool {
-        guard text.count >= 12 else { return false }
+        let prefix = text.prefix(4_000)
+        guard prefix.count >= 12 else { return false }
+        let sample = prefix.endIndex < text.endIndex ? String(prefix) : text
         var score = 0
-        for marker in codeMarkers where text.contains(marker) {
+        for marker in codeMarkers where sample.contains(marker) {
             score += 2
         }
-        for line in text.components(separatedBy: "\n") {
+        for line in sample.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasSuffix("{") || trimmed.hasSuffix("}") || trimmed.hasSuffix(";") {
                 score += 2
@@ -48,7 +50,7 @@ extension Payload {
             }
         }
         if let methodCallPattern,
-            methodCallPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+            methodCallPattern.firstMatch(in: sample, range: NSRange(sample.startIndex..., in: sample)) != nil
         {
             score += 2
         }

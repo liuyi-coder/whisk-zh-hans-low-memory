@@ -95,6 +95,14 @@ import Testing
         }
     }
 
+    @Test func expanded_code_highlighting_includes_tokens_after_card_limit() {
+        let snippet = String(repeating: "a", count: 4_100) + "\nlet value = 42"
+        #expect(CodeHighlighter.tokens(in: snippet).isEmpty)
+        let expanded = CodeHighlighter.tokens(in: snippet, limit: 100_000)
+        #expect(expanded.contains { $0.kind == .keyword && $0.start == 4_101 })
+        #expect(expanded.contains { $0.kind == .number && $0.start > 4_101 })
+    }
+
     @Test func an_item_without_a_source_falls_back_to_its_kind() {
         let state = presenter.present(items: [anItem(.text("hello"), from: nil)], query: "", now: now)
 
@@ -267,7 +275,8 @@ import Testing
 
         #expect(
             state.cards.map(\.dragPayload) == [
-                .text("plain"), .text("#7d9471"), .link(url), .image(Data([0x01])),
+                .text("plain"), .text("#7d9471"), .link(url),
+                .image(CardImage(id: items[3].id, inlineData: Data([0x01]))),
                 .files(["/tmp/a.txt", "/tmp/b.txt"]),
             ])
     }
@@ -388,7 +397,8 @@ import Testing
         #expect(state.cards.map(\.sourceKey) == ["com.slack", "Safari", nil, "Finder"])
         #expect(SaveToDisk.proposal(for: .text("hi"))?.name == "Clipboard.txt")
         #expect(SaveToDisk.proposal(for: .link(url))?.data == Data("https://example.com".utf8))
-        #expect(SaveToDisk.proposal(for: .image(Data([0x01])))?.name == "Clipboard.png")
+        #expect(
+            SaveToDisk.proposal(for: .image(CardImage(id: UUID(), inlineData: Data([0x01]))))?.name == "Clipboard.png")
         #expect(SaveToDisk.proposal(for: .files(["/tmp/a"])) == nil)
     }
 

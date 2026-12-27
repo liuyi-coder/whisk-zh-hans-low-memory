@@ -75,6 +75,7 @@ final class AppKitPasteboard: Whisk.Pasteboard {
     }
 
     func write(_ payload: Payload, rtf: Data?) {
+        if case .image(let image) = payload, image.inlineData == nil { return }
         board.clearContents()
         switch payload {
         case .text(let value):
@@ -84,7 +85,8 @@ final class AppKitPasteboard: Whisk.Pasteboard {
             }
         case .link(let url):
             board.setString(url.absoluteString, forType: .string)
-        case .image(let data):
+        case .image(let image):
+            guard let data = image.inlineData else { return }
             board.setData(data, forType: .png)
         case .fileReferences(let paths):
             board.writeObjects(paths.map { NSURL(fileURLWithPath: $0) })

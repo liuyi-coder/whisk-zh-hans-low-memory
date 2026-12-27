@@ -7,6 +7,7 @@ final class HistoryViewStateStore: ObservableObject {
     @Published private(set) var state: HistoryViewState = .empty
     @Published private(set) var focusRevision = 0
     @Published private(set) var closeRevision = 0
+    @Published private(set) var panelIsVisible = false
 
     /// Vim navigation splits the panel into two input modes: SEARCH is the
     /// field with focus, NORMAL frees the letters to act as commands. With
@@ -100,7 +101,10 @@ final class HistoryViewStateStore: ObservableObject {
     /// The panel just went away: the rail rewinds to its leading edge
     /// while nobody is looking, so every open starts at position zero
     /// with no visible travel.
+    func panelWillShow() { panelIsVisible = true }
+
     func panelDidClose() {
+        panelIsVisible = false
         closeRevision += 1
     }
 }
@@ -142,6 +146,7 @@ struct PanelActions {
     let deleteSelected: () -> Void
     let stackSelected: () -> Void
     let panelWillShow: () -> Void
+    let panelDidClose: () -> Void
     /// Starts the system's pasteboard permission flow and opens its settings.
     let requestClipboardAccess: () -> Void
 }

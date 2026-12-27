@@ -7,6 +7,20 @@ import Testing
 /// The launch-time storage bootstrap, exercised in a fresh temporary
 /// directory per test.
 @Suite struct HistoryStorageBootstrap {
+    @Test func initial_verified_load_is_consumed_once_and_invalidated_by_save() throws {
+        let backing = InMemoryHistoryStore()
+        let initial = anItem(.text("initial"))
+        let later = anItem(.text("later"))
+        backing.stored = [later]
+        let store = AnyHistoryStore(backing, initialItems: [initial])
+        #expect(try store.load() == [initial])
+        #expect(try store.load() == [later])
+
+        let pending = AnyHistoryStore(backing, initialItems: [initial])
+        try pending.save([later])
+        #expect(try pending.load() == [later])
+    }
+
     private func temporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("whisk-storage-\(UUID().uuidString)", isDirectory: true)

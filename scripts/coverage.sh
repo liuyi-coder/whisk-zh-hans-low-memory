@@ -7,7 +7,7 @@ set -euo pipefail
 
 swift test --enable-code-coverage "$@"
 
-codecov="$(swift test --show-codecov-path)"
+codecov="$(swift test --show-codecov-path "$@")"
 profdata="$(dirname "$codecov")/default.profdata"
 bundle="$(find "$(dirname "$(dirname "$codecov")")" -maxdepth 1 -name '*.xctest' | head -n 1)"
 binary="$bundle/Contents/MacOS/$(basename "$bundle" .xctest)"

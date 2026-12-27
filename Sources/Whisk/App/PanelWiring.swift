@@ -39,18 +39,15 @@ enum PanelWiring {
             },
             select: { id in
                 searchDebounce.flush()
-                clipboard.select(id)
-                consume(true)
+                consume(clipboard.select(id))
             },
             selectPlain: { id in
                 searchDebounce.flush()
-                clipboard.select(id, plain: true)
-                consume(true)
+                consume(clipboard.select(id, plain: true))
             },
             copy: { id in
                 searchDebounce.flush()
-                clipboard.select(id)
-                hidePanel()
+                if clipboard.select(id) { hidePanel() }
             },
             copySelected: {
                 searchDebounce.flush()
@@ -130,6 +127,10 @@ enum PanelWiring {
             panelWillShow: {
                 searchDebounce.cancel()
                 clipboard.panelWillShow()
+            },
+            panelDidClose: {
+                searchDebounce.cancel()
+                clipboard.panelDidClose()
             },
             requestClipboardAccess: {
                 hidePanel()

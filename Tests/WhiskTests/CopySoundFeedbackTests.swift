@@ -32,4 +32,30 @@ import Testing
         }
         #expect(true)
     }
+
+    @Test func preload_play_and_stop_work_with_resource_bundle() {
+        let feedback = CopySoundFeedback(bundle: Bundle.module)
+        feedback.preload(.tick)
+        feedback.preload(.tick)
+        feedback.play(.tick)
+        feedback.stop()
+        feedback.preload(.click)
+        feedback.play(.click)
+        feedback.stop()
+        #expect(CopySoundFeedback.soundURL(for: .click, in: Bundle.module) != nil)
+    }
+
+    @Test func preview_interrupts_active_sound_and_replaces_cached_option() {
+        let feedback = CopySoundFeedback(bundle: Bundle.module)
+        feedback.preview(.xiaomiWindChime)
+        #expect(feedback.activeOption == .xiaomiWindChime)
+        // Regular non-interrupting play ignores a switch while a long sound is still playing.
+        feedback.play(.tick)
+        #expect(feedback.activeOption == .xiaomiWindChime)
+        // Settings preview stops the active sound and switches immediately.
+        feedback.preview(.tick)
+        #expect(feedback.activeOption == .tick)
+        feedback.stop()
+        #expect(feedback.activeOption == nil)
+    }
 }

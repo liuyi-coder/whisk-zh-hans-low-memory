@@ -20,6 +20,7 @@ struct ItemCardView: View, Equatable {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var asyncThumbnail: (id: UUID, image: NSImage)?
 
     private static let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
@@ -213,8 +214,8 @@ struct ItemCardView: View, Equatable {
         case .link(let address):
             LinkPreviewView(address: address, size: .card)
                 .padding(.horizontal, 14)
-        case .image(let data):
-            if let image = Self.decodedImage(for: card.id, data: data) {
+        case .image(let reference):
+            if let image = displayedImage(for: card.id, reference: reference) {
                 // Color.clear takes exactly the offered space; the filling
                 // image lives in an overlay so its ideal size can never
                 // inflate the layout, and the clip keeps it inside.
@@ -227,9 +228,21 @@ struct ItemCardView: View, Equatable {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .padding(.horizontal, 14)
             } else {
-                Text(localized("Image"))
-                    .foregroundStyle(.secondary)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.secondary.opacity(0.08))
+                    .overlay(
+                        Image(systemName: "photo")
+                            .font(.system(size: 18, weight: .light))
+                            .foregroundStyle(.secondary.opacity(0.5))
+                    )
                     .padding(.horizontal, 14)
+                    .task(id: card.id) {
+                        Self.loadThumbnailAsync(for: card.id, reference: reference) { image in
+                            if let image {
+                                asyncThumbnail = (id: card.id, image: image)
+                            }
+                        }
+                    }
             }
         case .files(let names, let overflow, let thumbnailPath):
             FilePreviewView(names: names, overflow: overflow, thumbnailPath: thumbnailPath, size: .card)
@@ -274,11 +287,16 @@ struct ItemCardView: View, Equatable {
             return NSItemProvider(object: value as NSString)
         case .link(let url):
             return NSItemProvider(object: url as NSURL)
-        case .image(let data):
-            if let image = NSImage(data: data) {
-                return NSItemProvider(object: image)
+        case .image(let reference):
+            if let data = reference.inlineData {
+                return NSImage(data: data).map { NSItemProvider(object: $0) } ?? NSItemProvider()
             }
-            return NSItemProvider()
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: "public.png", visibility: .all) { completion in
+                completion(ImageDataAccess.load(reference), nil)
+                return nil
+            }
+            return provider
         case .files(let paths):
             // One provider per drag session: the first file travels.
             if let path = paths.first,
@@ -292,47 +310,176 @@ struct ItemCardView: View, Equatable {
 
     // Decoding image bytes during a body evaluation is visible as a flash,
     // so each card decodes once into a card-sized thumbnail — and the rail
-    // prewarms the whole batch off the main thread, so a card entering the
-    // scroll window arrives already decoded.
-    private static let imageCache: NSCache<NSUUID, NSImage> = {
-        let cache = NSCache<NSUUID, NSImage>()
-        cache.totalCostLimit = imageCacheCostLimit
-        return cache
-    }()
+    // prewarms the hot window off the main thread, so a card entering the
+    // scroll window arrives already decoded. A cost-bounded dictionary lets
+    // closing the panel retain the first-screen hot thumbnails while dropping
+    // scrolled-past entries.
+    private struct CacheEntry {
+        let image: NSImage
+        let cost: Int
+        var lastAccess: UInt64
+    }
+
+    private static let cacheLock = NSLock()
+    private static var cacheEntries: [UUID: CacheEntry] = [:]
+    private static var cacheTotalCost = 0
+    private static var cacheAccessCounter: UInt64 = 0
+    private static var prewarmGeneration = 0
+    private static var inFlightLoads: [UUID: [(NSImage?) -> Void]] = [:]
     private static let imageCacheCostLimit = 32 * 1024 * 1024
     private static let thumbnailMaxDimension = 480
     private static let prewarmQueue = DispatchQueue(label: "whisk.card-prewarm", qos: .utility)
+    private static let loadQueue = DispatchQueue(label: "whisk.card-thumb-load", qos: .userInitiated)
 
-    /// Decodes the thumbnails of every image card in the background, ahead
-    /// of the card being mounted.
-    static func prewarm(_ cards: [CardViewState]) {
-        // The panel mounts only a viewport plus a small scroll buffer. Decode
-        // just that range, so a large history never queues every stored image.
-        for card in cards.prefix(24) {
-            guard case .image(let data) = card.preview else { continue }
-            let key = card.id as NSUUID
-            guard imageCache.object(forKey: key) == nil else { continue }
-            prewarmQueue.async {
-                guard imageCache.object(forKey: key) == nil,
-                    let thumbnail = thumbnail(from: data)
-                else { return }
-                imageCache.setObject(thumbnail, forKey: key, cost: imageCost(of: thumbnail))
+    private func displayedImage(for id: UUID, reference: CardImage) -> NSImage? {
+        if let cached = Self.cachedImage(for: id) {
+            return cached
+        }
+        if let asyncThumbnail, asyncThumbnail.id == id {
+            return asyncThumbnail.image
+        }
+        // Only small in-memory images (fixtures / previews) decode inline;
+        // SQLite-backed history images never block the main thread.
+        if let data = reference.inlineData {
+            return Self.decodeAndCacheInline(for: id, data: data)
+        }
+        return nil
+    }
+
+    static func cachedImage(for id: UUID) -> NSImage? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard var entry = cacheEntries[id] else { return nil }
+        cacheAccessCounter &+= 1
+        entry.lastAccess = cacheAccessCounter
+        cacheEntries[id] = entry
+        return entry.image
+    }
+
+    private static func storeCached(_ image: NSImage, for id: UUID, expectedGeneration: Int? = nil) {
+        let cost = imageCost(of: image)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let expectedGeneration, expectedGeneration != prewarmGeneration {
+            return
+        }
+        if let previous = cacheEntries[id] {
+            cacheTotalCost -= previous.cost
+        }
+        cacheAccessCounter &+= 1
+        cacheEntries[id] = CacheEntry(image: image, cost: cost, lastAccess: cacheAccessCounter)
+        cacheTotalCost += cost
+        while cacheTotalCost > imageCacheCostLimit, !cacheEntries.isEmpty {
+            guard let oldest = cacheEntries.min(by: { $0.value.lastAccess < $1.value.lastAccess })?.key else { break }
+            if let removed = cacheEntries.removeValue(forKey: oldest) {
+                cacheTotalCost -= removed.cost
             }
         }
     }
 
-    private static func decodedImage(for id: UUID, data: Data) -> NSImage? {
-        let key = id as NSUUID
-        if let cached = imageCache.object(forKey: key) {
-            return cached
+    /// Decodes the thumbnails of the first viewport window in the background,
+    /// preferring pre-generated SQLite thumbnails.
+    static func prewarm(_ cards: [CardViewState]) {
+        cacheLock.lock()
+        let generation = prewarmGeneration
+        cacheLock.unlock()
+        for card in cards.prefix(24) {
+            guard case .image(let reference) = card.preview else { continue }
+            guard cachedImage(for: card.id) == nil else { continue }
+            prewarmQueue.async {
+                guard cachedImage(for: card.id) == nil,
+                    let image = loadThumbnailImage(for: card.id, reference: reference)
+                else { return }
+                storeCached(image, for: card.id, expectedGeneration: generation)
+            }
         }
-        guard let thumbnail = thumbnail(from: data) else { return nil }
-        imageCache.setObject(thumbnail, forKey: key, cost: imageCost(of: thumbnail))
-        return thumbnail
+    }
+
+    /// Prewarms a single newly captured image thumbnail while the panel is
+    /// hidden, keeping the next open instant without presenting the history.
+    static func prewarmThumbnail(id: UUID) {
+        guard cachedImage(for: id) == nil else { return }
+        cacheLock.lock()
+        let generation = prewarmGeneration
+        cacheLock.unlock()
+        prewarmQueue.async {
+            guard cachedImage(for: id) == nil,
+                let image = loadThumbnailImage(for: id, reference: CardImage(id: id, inlineData: nil))
+            else { return }
+            storeCached(image, for: id, expectedGeneration: generation)
+        }
+    }
+
+    /// Loads a missed thumbnail on a user-initiated queue and notifies on the
+    /// main thread once decoded, coalescing duplicate requests for the same card.
+    static func loadThumbnailAsync(for id: UUID, reference: CardImage, completion: @escaping (NSImage?) -> Void) {
+        if let cached = cachedImage(for: id) {
+            completion(cached)
+            return
+        }
+        cacheLock.lock()
+        if inFlightLoads[id] != nil {
+            inFlightLoads[id]?.append(completion)
+            cacheLock.unlock()
+            return
+        }
+        inFlightLoads[id] = [completion]
+        cacheLock.unlock()
+        loadQueue.async {
+            let image = loadThumbnailImage(for: id, reference: reference)
+            if let image {
+                storeCached(image, for: id)
+            }
+            cacheLock.lock()
+            let callbacks = inFlightLoads.removeValue(forKey: id) ?? []
+            cacheLock.unlock()
+            DispatchQueue.main.async {
+                for callback in callbacks {
+                    callback(image)
+                }
+            }
+        }
+    }
+
+    private static func decodeAndCacheInline(for id: UUID, data: Data) -> NSImage? {
+        guard let image = thumbnail(from: data) else { return nil }
+        storeCached(image, for: id)
+        return image
+    }
+
+    private static func loadThumbnailImage(for id: UUID, reference: CardImage) -> NSImage? {
+        autoreleasepool {
+            if reference.inlineData == nil, let thumbData = ImageDataAccess.loadThumbnail(for: id),
+                let image = thumbnail(from: thumbData)
+            {
+                return image
+            }
+            guard let fullData = ImageDataAccess.load(reference),
+                let image = thumbnail(from: fullData)
+            else { return nil }
+            if reference.inlineData == nil, let encoded = encodeThumbnail(image) {
+                ImageDataAccess.saveThumbnail(encoded, for: id)
+            }
+            return image
+        }
+    }
+
+    static func trimPreviewCache(keeping ids: Set<UUID>) {
+        cacheLock.lock()
+        prewarmGeneration += 1
+        cacheEntries = cacheEntries.filter { ids.contains($0.key) }
+        cacheTotalCost = cacheEntries.values.reduce(0) { $0 + $1.cost }
+        cacheLock.unlock()
     }
 
     static func clearPreviewCache() {
-        imageCache.removeAllObjects()
+        trimPreviewCache(keeping: [])
+    }
+
+    static var cachedThumbnailCount: Int {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return cacheEntries.count
     }
 
     private static func imageCost(of image: NSImage) -> Int {
@@ -350,5 +497,23 @@ struct ItemCardView: View, Equatable {
             let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    private static func encodeThumbnail(_ image: NSImage) -> Data? {
+        var rect = NSRect(origin: .zero, size: image.size)
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        if cgImage.alphaInfo != .none && cgImage.alphaInfo != .noneSkipFirst && cgImage.alphaInfo != .noneSkipLast,
+            let bitmap = rep.bitmapData, !rep.isPlanar, rep.samplesPerPixel == 4, rep.bitsPerPixel == 32
+        {
+            let alphaIndex = rep.bitmapFormat.contains(.alphaFirst) ? 0 : 3
+            for y in 0..<rep.pixelsHigh {
+                let row = bitmap.advanced(by: y * rep.bytesPerRow)
+                for x in 0..<rep.pixelsWide where row[x * 4 + alphaIndex] < 255 {
+                    return rep.representation(using: .png, properties: [:])
+                }
+            }
+        }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.80])
     }
 }

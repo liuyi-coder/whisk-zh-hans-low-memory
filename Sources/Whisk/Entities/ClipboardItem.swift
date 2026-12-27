@@ -10,16 +10,20 @@ struct ClipboardItem: Equatable, Hashable, Identifiable {
     let isPinned: Bool
     let category: ContentCategory
     let rtf: Data?
+    let hasRTF: Bool
 
-    init(id: UUID, payload: Payload, source: SourceApp?, copiedAt: Date, isPinned: Bool, rtf: Data? = nil) {
+    init(
+        id: UUID, payload: Payload, source: SourceApp?, copiedAt: Date, isPinned: Bool, rtf: Data? = nil,
+        hasRTF: Bool? = nil
+    ) {
         self.init(
             id: id, payload: payload, source: source, copiedAt: copiedAt, isPinned: isPinned,
-            category: payload.category, rtf: rtf)
+            category: payload.category, rtf: rtf, hasRTF: hasRTF ?? (rtf != nil))
     }
 
     private init(
         id: UUID, payload: Payload, source: SourceApp?, copiedAt: Date, isPinned: Bool,
-        category: ContentCategory, rtf: Data?
+        category: ContentCategory, rtf: Data?, hasRTF: Bool
     ) {
         self.id = id
         self.payload = payload
@@ -28,6 +32,25 @@ struct ClipboardItem: Equatable, Hashable, Identifiable {
         self.isPinned = isPinned
         self.category = category
         self.rtf = rtf
+        self.hasRTF = hasRTF
+    }
+
+    var hasInlinePersistedBlobs: Bool {
+        if rtf != nil { return true }
+        if case .image(let image) = payload, image.inlineData != nil { return true }
+        return false
+    }
+
+    func detachingPersistedBlobs() -> ClipboardItem {
+        let detached: Payload
+        if case .image(let image) = payload {
+            detached = .image(ImagePayload(digest: image.digest, byteCount: image.byteCount))
+        } else {
+            detached = payload
+        }
+        return ClipboardItem(
+            id: id, payload: detached, source: source, copiedAt: copiedAt,
+            isPinned: isPinned, category: category, rtf: nil, hasRTF: hasRTF)
     }
 
     func copied(at date: Date, from latest: SourceApp? = nil) -> ClipboardItem {
@@ -39,7 +62,7 @@ struct ClipboardItem: Equatable, Hashable, Identifiable {
         }
         return ClipboardItem(
             id: id, payload: payload, source: origin, copiedAt: date, isPinned: isPinned,
-            category: category, rtf: rtf)
+            category: category, rtf: rtf, hasRTF: hasRTF)
     }
 
     /// The same card holding something else: identity, source, date and
@@ -52,6 +75,6 @@ struct ClipboardItem: Equatable, Hashable, Identifiable {
     func pinToggled() -> ClipboardItem {
         ClipboardItem(
             id: id, payload: payload, source: source, copiedAt: copiedAt, isPinned: !isPinned,
-            category: category, rtf: rtf)
+            category: category, rtf: rtf, hasRTF: hasRTF)
     }
 }

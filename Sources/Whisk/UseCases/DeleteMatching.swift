@@ -1,3 +1,5 @@
+import Foundation
+
 /// Removes every unpinned item a predicate selects — all the cards from
 /// one application — and persists the result. Pins survive, as they do
 /// everything else.
@@ -8,9 +10,11 @@ struct DeleteMatching<Store: HistoryStore> {
         self.store = store
     }
 
-    func callAsFunction(_ matches: (ClipboardItem) -> Bool, in history: History) throws -> History {
+    func callAsFunction(_ matches: (ClipboardItem) -> Bool, in history: History, retaining retainedIDs: Set<UUID> = [])
+        throws -> History
+    {
         let next = history.deletingUnpinned(where: matches)
-        try store.save(next.items)
+        try store.save(next.items, retaining: retainedIDs)
         return next
     }
 }

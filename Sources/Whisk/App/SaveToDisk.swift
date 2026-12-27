@@ -11,7 +11,11 @@ enum SaveToDisk {
             return (Data(value.utf8), "Clipboard.txt")
         case .link(let url):
             return (Data(url.absoluteString.utf8), "Link.txt")
-        case .image(let data):
+        case .image(let reference):
+            guard let data = ImageDataAccess.load(reference) else {
+                ConsoleLogger().log("could not load image for saving")
+                return nil
+            }
             return (data, "Clipboard.png")
         case .files:
             return nil

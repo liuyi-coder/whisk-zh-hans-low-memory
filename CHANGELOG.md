@@ -8,6 +8,31 @@ live in the commit history.
 
 ## [Unreleased]
 
+## 1.0.7 Simplified Chinese fork · Build 10707 (2026-12-27)
+
+- Interrupt any active sound during Settings sound auditions via `CopySoundFeedback.preview(_:)` so switching rapidly between sounds plays the latest choice immediately while rapid copies remain non-interrupting.
+- Roll up builds 10704–10706 into the published 10707 release.
+
+## 1.0.7 Simplified Chinese fork · Build 10706 (local)
+
+- Eliminate copy confirmation sound lag by making `SQLiteHistoryStore` incremental: add `PRAGMA cache_size = -16000`, in-memory `ContentFingerprint` and `OrderingEntry` caches (committed only after `COMMIT`, invalidated on rollback/error), lazily prepared statements that skip unchanged items without touching `image` overflow pages, incremental `ordering` upsert/delete (for diffs up to 32), and conditional orphan cleanup.
+- Switch `CopySoundFeedback` to `AVFoundation` (`AVAudioPlayer(data:)`) with preloading, `prepareToPlay()`, cached data/player reuse, and a single rebuild retry on playback failure.
+- Tighten pasteboard polling in `AppDelegate` when active with copy sound enabled (`0.08s`, no timer tolerance, `ProcessInfo.beginActivity([.userInitiatedAllowingIdleSystemSleep, .latencyCritical])`), relaxing back to `0.25s` and ending the activity when paused or muted.
+- Cache `undoRetainedIDs` in `ClipboardController` and fire the copy sound right after `store.save` (before `refresh()`); make `History.detachingPersistedBlobs()` sparse and limit `Payload.readsAsCode(_:)` to the first 4,000 characters.
+
+## 1.0.7 Simplified Chinese fork · Build 10705 (local)
+
+- Add a nullable SQLite `image_thumb BLOB` column (480 px max, JPEG 0.80 when opaque / PNG when transparent) plus a dedicated `SQLITE_OPEN_READONLY` WAL reader connection with reused prepared statements. New images save thumbnails immediately; legacy images backfill lazily and silently in the background one at a time.
+- Retain the lightweight `HistoryPresenter` text/highlight cache and the first 16 hot cards (with their thumbnails) when closing the panel, avoiding frosted-glass layer rebuilds and full-history recomputation on reopen; background captures still skip full presentation and prewarm only a newly captured image thumbnail.
+- Load uncached card thumbnails asynchronously on a `.userInitiated` queue instead of blocking the main thread.
+- Keep the 16 MiB `LinkPreviewStore` image cache across panel closes and re-fetch evicted link icons/cover images automatically.
+
+## 1.0.7 Simplified Chinese fork · Build 10704 (local)
+
+- Load SQLite images and RTF on demand, persist changes incrementally, and retain up to 20 undo steps on disk without holding original images in memory.
+- Suspend card presentation while the history panel is hidden; bound and clear image, file thumbnail, and link preview caches. Link previews remain enabled by default.
+
+
 ## 1.0.7 Simplified Chinese fork · Build 10703 (2026-12-20)
 
 - Expand the recent app stack to filter by multiple source apps in a single horizontal row.

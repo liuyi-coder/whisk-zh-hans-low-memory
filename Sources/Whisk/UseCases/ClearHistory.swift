@@ -1,3 +1,5 @@
+import Foundation
+
 /// Removes every unpinned item and persists the result.
 struct ClearHistory<Store: HistoryStore> {
     private let store: Store
@@ -6,9 +8,9 @@ struct ClearHistory<Store: HistoryStore> {
         self.store = store
     }
 
-    func callAsFunction(_ history: History) throws -> History {
+    func callAsFunction(_ history: History, retaining retainedIDs: Set<UUID> = []) throws -> History {
         let next = history.clearingUnpinned()
-        try store.save(next.items)
+        try store.save(next.items, retaining: retainedIDs)
         return next
     }
 }

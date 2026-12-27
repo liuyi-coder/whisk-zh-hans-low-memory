@@ -4,16 +4,50 @@ import Foundation
 /// launch without changing the controller's type.
 struct AnyHistoryStore: HistoryStore {
     private let loadItems: () throws -> [ClipboardItem]
-    private let saveItems: ([ClipboardItem]) throws -> Void
+    private let saveItems: ([ClipboardItem], Set<UUID>) throws -> Void
+    private let imageData: (UUID) throws -> Data?
+    private let thumbnailData: (UUID) throws -> Data?
+    private let saveThumbnail: (Data, UUID) throws -> Void
+    private let missingThumbnails: () throws -> [UUID]
+    private let rtfData: (UUID) throws -> Data?
+    let persistsBlobsExternally: Bool
 
-    init<Store: HistoryStore>(_ store: Store) {
-        loadItems = store.load
-        saveItems = store.save
+    init<Store: HistoryStore>(_ store: Store, initialItems: [ClipboardItem]? = nil) {
+        let cache = InitialHistory(items: initialItems)
+        persistsBlobsExternally = store.persistsBlobsExternally
+        imageData = { try store.loadImageData(for: $0) }
+        thumbnailData = { try store.loadThumbnailData(for: $0) }
+        saveThumbnail = { try store.saveThumbnailData($0, for: $1) }
+        missingThumbnails = { try store.imageIDsMissingThumbnails() }
+        rtfData = { try store.loadRTFData(for: $0) }
+        loadItems = {
+            if let items = cache.items {
+                cache.items = nil
+                return items
+            }
+            return try store.load()
+        }
+        saveItems = { items, retainedIDs in
+            try store.save(items, retaining: retainedIDs)
+            cache.items = nil
+        }
     }
 
     func load() throws -> [ClipboardItem] { try loadItems() }
 
-    func save(_ items: [ClipboardItem]) throws { try saveItems(items) }
+    func save(_ items: [ClipboardItem]) throws { try saveItems(items, []) }
+    func save(_ items: [ClipboardItem], retaining retainedIDs: Set<UUID>) throws { try saveItems(items, retainedIDs) }
+    func loadImageData(for id: UUID) throws -> Data? { try imageData(id) }
+    func loadThumbnailData(for id: UUID) throws -> Data? { try thumbnailData(id) }
+    func saveThumbnailData(_ data: Data, for id: UUID) throws { try saveThumbnail(data, id) }
+    func imageIDsMissingThumbnails() throws -> [UUID] { try missingThumbnails() }
+    func loadRTFData(for id: UUID) throws -> Data? { try rtfData(id) }
+}
+
+private final class InitialHistory {
+    var items: [ClipboardItem]?
+
+    init(items: [ClipboardItem]?) { self.items = items }
 }
 
 /// Opens the production history store without ever refusing to launch. A
@@ -80,8 +114,8 @@ enum HistoryStorage {
     /// the session empty and let the first save overwrite it.
     private static func openReadable(_ databaseURL: URL) throws -> AnyHistoryStore {
         let store = try SQLiteHistoryStore(databaseURL: databaseURL)
-        _ = try store.load()
-        return AnyHistoryStore(store)
+        let items = try store.load()
+        return AnyHistoryStore(store, initialItems: items)
     }
 
     /// Imports the JSON history of earlier versions, merging it behind

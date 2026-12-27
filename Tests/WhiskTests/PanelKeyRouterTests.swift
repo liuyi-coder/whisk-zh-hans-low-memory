@@ -44,6 +44,7 @@ final class PanelActionSpy {
             deleteSelected: { [weak self] in self?.calls.append("deleteSelected") },
             stackSelected: { [weak self] in self?.calls.append("stackSelected") },
             panelWillShow: { [weak self] in self?.calls.append("panelWillShow") },
+            panelDidClose: { [weak self] in self?.calls.append("panelDidClose") },
             requestClipboardAccess: { [weak self] in self?.calls.append("requestClipboardAccess") }
         )
     }

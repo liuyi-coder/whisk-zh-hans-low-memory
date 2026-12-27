@@ -245,10 +245,15 @@ struct MatchSpan: Equatable {
 
 /// What a dragged card hands to the drop target — the item itself, never
 /// a detail of how the card happens to be drawn.
+struct CardImage: Equatable {
+    let id: UUID
+    let inlineData: Data?
+}
+
 enum DragPayload: Equatable {
     case text(String)
     case link(URL)
-    case image(Data)
+    case image(CardImage)
     case files([String])
 }
 
@@ -258,7 +263,7 @@ enum CardPreview: Equatable {
     case code(text: String, tokens: [CodeToken])
     case color(code: String, rgb: RGB)
     case link(String)
-    case image(Data)
+    case image(CardImage)
     case files(names: [String], overflow: Int, thumbnailPath: String?)
 }
 

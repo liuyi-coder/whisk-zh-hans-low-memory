@@ -61,11 +61,17 @@ final class PanelController {
         // resignKey order it out directly — and the preview must never
         // outlive it.
         panel.onClose = { [weak self] in
-            self?.stateStore.endEditing()
-            self?.hidePreview()
-            ItemCardView.clearPreviewCache()
-            self?.fadeOutVeil()
-            self?.stateStore.panelDidClose()
+            guard let self else { return }
+            self.stateStore.endEditing()
+            self.hidePreview()
+            MainActor.assumeIsolated {
+                FileThumbnailStore.shared.clearCache()
+            }
+            self.actions.panelDidClose()
+            let hotIDs = Set(self.stateStore.state.cards.prefix(24).map(\.id))
+            ItemCardView.trimPreviewCache(keeping: hotIDs)
+            self.fadeOutVeil()
+            self.stateStore.panelDidClose()
         }
         // In vim navigation Esc walks back one mode — SEARCH to NORMAL —
         // before it may close anything, and abandons the query on the way
@@ -160,6 +166,7 @@ final class PanelController {
         let screen = screens[index]
         resetDragGhost()
         place(on: screen)
+        stateStore.panelWillShow()
         actions.panelWillShow()
         stateStore.configureInput(vim: vimMode(), searchKey: vimBindings.key(for: .search))
         stateStore.requestSearchFocus()
@@ -196,7 +203,6 @@ final class PanelController {
 
     func hide() {
         panel.orderOut(nil)
-        ItemCardView.clearPreviewCache()
     }
 
     private func fadeOutVeil() {

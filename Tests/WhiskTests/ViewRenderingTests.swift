@@ -144,6 +144,56 @@ enum ViewFixtures {
         }
     }
 
+    @Test func trimming_preview_cache_keeps_hot_ids_and_async_loads_backfill_thumbnails() async throws {
+        defer {
+            ImageDataAccess.setLoader { _ in nil }
+            ImageDataAccess.setThumbnailHandlers(loader: { _ in nil }, saver: { _, _ in })
+        }
+        let rep = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 400, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bitmapFormat: [], bytesPerRow: 0,
+                bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemGreen.setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 640, height: 400)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+
+        let keepID = UUID()
+        let dropID = UUID()
+        var saved: [UUID: Data] = [:]
+        ImageDataAccess.setLoader { id in (id == keepID || id == dropID) ? png : nil }
+        ImageDataAccess.setThumbnailHandlers(loader: { id in saved[id] }, saver: { id, data in saved[id] = data })
+
+        let loadedKeep: NSImage? = await withCheckedContinuation { continuation in
+            ItemCardView.loadThumbnailAsync(for: keepID, reference: CardImage(id: keepID, inlineData: nil)) {
+                continuation.resume(returning: $0)
+            }
+        }
+        let loadedDrop: NSImage? = await withCheckedContinuation { continuation in
+            ItemCardView.loadThumbnailAsync(for: dropID, reference: CardImage(id: dropID, inlineData: nil)) {
+                continuation.resume(returning: $0)
+            }
+        }
+        #expect(loadedKeep != nil)
+        #expect(loadedDrop != nil)
+        #expect(saved[keepID] != nil)
+        #expect(saved[dropID] != nil)
+
+        ItemCardView.trimPreviewCache(keeping: [keepID])
+        #expect(ItemCardView.cachedImage(for: keepID) != nil)
+        #expect(ItemCardView.cachedImage(for: dropID) == nil)
+
+        ItemCardView.prewarmThumbnail(id: dropID)
+        for _ in 0..<40 where ItemCardView.cachedImage(for: dropID) == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(ItemCardView.cachedImage(for: dropID) != nil)
+        #expect(ItemCardView.cachedThumbnailCount >= 2)
+    }
+
     /// Four names under a thumbnail overflow the small card; the card picks
     /// the fullest layout that fits and counts the rest in the last line.
     @Test func a_files_card_lays_out_only_the_names_that_fit_its_height() throws {
@@ -633,8 +683,12 @@ private func firstScrollView(in view: NSView) -> NSScrollView? {
 
         #expect(ItemCardView.dragProvider(for: .text("hello")).canLoadObject(ofClass: NSString.self))
         #expect(ItemCardView.dragProvider(for: .link(url)).canLoadObject(ofClass: NSURL.self))
-        #expect(ItemCardView.dragProvider(for: .image(ViewFixtures.png)).canLoadObject(ofClass: NSImage.self))
-        #expect(!ItemCardView.dragProvider(for: .image(Data([0x01]))).canLoadObject(ofClass: NSImage.self))
+        #expect(
+            ItemCardView.dragProvider(for: .image(CardImage(id: UUID(), inlineData: ViewFixtures.png))).canLoadObject(
+                ofClass: NSImage.self))
+        #expect(
+            !ItemCardView.dragProvider(for: .image(CardImage(id: UUID(), inlineData: Data([0x01])))).canLoadObject(
+                ofClass: NSImage.self))
         #expect(!ItemCardView.dragProvider(for: .files([file.path])).registeredTypeIdentifiers.isEmpty)
         #expect(ItemCardView.dragProvider(for: .files([])).registeredTypeIdentifiers.isEmpty)
     }

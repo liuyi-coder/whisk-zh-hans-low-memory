@@ -116,3 +116,43 @@ import Testing
         #expect(store.thumbnail(for: path) === held)
     }
 }
+
+@MainActor
+@Suite struct BoundedPreviewImages {
+    @Test func downsampling_and_clearing_images_keeps_text() throws {
+        let context = try #require(
+            CGContext(
+                data: nil, width: 2000, height: 1200, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let cg = try #require(context.makeImage())
+        let large = NSImage(cgImage: cg, size: NSSize(width: 2000, height: 1200))
+        let store = LinkPreviewStore()
+        store.store(LinkPreview(title: "Title", host: "example.com", icon: large, image: large), for: "link")
+        let preview = try #require(store.preview(for: "link"))
+        let image = try #require(preview.image?.representations.first)
+        let icon = try #require(preview.icon?.representations.first)
+        #expect(max(image.pixelsWide, image.pixelsHigh) <= 640)
+        #expect(max(icon.pixelsWide, icon.pixelsHigh) <= 64)
+        #expect(LinkPreviewStore.imageCacheCostLimit == 16 * 1024 * 1024)
+        store.clearImageCache()
+        #expect(store.preview(for: "link")?.image == nil)
+        #expect(store.preview(for: "link")?.icon == nil)
+        #expect(store.preview(for: "link")?.title == "Title")
+        #expect(store.needsImageRefetch(for: "link"))
+
+        store.store(LinkPreview(title: "Text Only", host: "example.com", icon: nil, image: nil), for: "text-only")
+        #expect(!store.needsImageRefetch(for: "text-only"))
+        store.clearImageCache()
+        #expect(!store.needsImageRefetch(for: "text-only"))
+    }
+
+    @Test func file_cache_clears() {
+        let store = FileThumbnailStore()
+        store.store(ViewFixtures.swatch, for: "/file")
+        #expect(store.thumbnail(for: "/file") != nil)
+        #expect(FileThumbnailStore.imageCacheCostLimit == 16 * 1024 * 1024)
+        store.clearCache()
+        #expect(store.thumbnail(for: "/file") == nil)
+    }
+}

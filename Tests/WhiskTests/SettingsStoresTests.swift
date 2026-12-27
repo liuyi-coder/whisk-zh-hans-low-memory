@@ -24,6 +24,11 @@ final class IsolatedDefaults {
 
     deinit {
         defaults.removePersistentDomain(forName: name)
+        defaults.synchronize()
+        let preferences = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Preferences", isDirectory: true)
+            .appendingPathComponent("\(name).plist")
+        try? FileManager.default.removeItem(at: preferences)
     }
 }
 

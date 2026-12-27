@@ -8,9 +8,9 @@ struct TogglePin<Store: HistoryStore> {
         self.store = store
     }
 
-    func callAsFunction(_ id: UUID, in history: History) throws -> History {
+    func callAsFunction(_ id: UUID, in history: History, retaining retainedIDs: Set<UUID> = []) throws -> History {
         let next = history.togglingPin(id)
-        try store.save(next.items)
+        try store.save(next.items, retaining: retainedIDs)
         return next
     }
 }

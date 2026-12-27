@@ -24,13 +24,16 @@
    - 新增 `Sources/Whisk/App/CopySoundFeedback.swift`。
    - 新增 `Sources/Whisk/Resources/CopySounds/`，包含 14 个自制短音效和 3 个小米自然音效。
    - `ClipboardController` 只在成功记录新剪贴板内容后触发；暂停记录、来源排除、权限拒绝、Whisk 自身写回时不播放。
-   - 设置中默认开启，可关闭，支持 17 种音效和试听。
+   - 设置中默认开启，可关闭，支持 17 种音效和试听；10707 起设置页试听走 `preview(_:)` 先停后播，快速切换长音效时立即试听新选项，日常连续复制仍不打断。
+   - 10706 消除复制音效延迟：`CopySoundFeedback` 改为 `AVAudioPlayer(data:)` 预加载并复用（失败时单次重建重试）；`AppDelegate` 在启用音效且未暂停时切为 `0.08s` 无容差轮询并申请 `.latencyCritical` 活动断言（静音或暂停时退回 `0.25s` 并释放）；`ClipboardController` 缓存 `undoRetainedIDs` 并在 `store.save` 后、`refresh()` 前立即触发音效。
 
-3. 低内存修改
+3. 低内存与秒开修改
    - `Sources/Whisk/App/Views/SourceAppStyle.swift`：来源应用图标先缩至 32×32 再取色，避免完整图标位图长期驻留。
-   - `Sources/Whisk/App/Views/ItemCardView.swift`：缩略图缓存上限 32 MiB，只预热前 24 张卡片。
-   - `Sources/Whisk/App/PanelController.swift`：关闭历史面板时清空缓存。
-   - `Sources/Whisk/Adapters/Gateways/SQLiteHistoryStore.swift`：历史图片仍会全量读入内存，按需读取尚未完成。
+   - `Sources/Whisk/Adapters/Gateways/SQLiteHistoryStore.swift`：图片和 RTF 按需读取、增量保存并在磁盘保留撤销内容；10705 新增可空 `image_thumb BLOB` 微缩略图列（≤480px，不透明存 JPEG 0.80、含透明像素存 PNG），并维护独立 `SQLITE_OPEN_READONLY` WAL 只读连接及复用预编译语句，隔离读写锁争抢。新图片同步生成微缩略图，历史图片由后台低优先级任务逐张静默回填及按需懒回填。10706 新增 `PRAGMA cache_size = -16000` 与内存 `ContentFingerprint` / `OrderingEntry` 缓存（仅 `COMMIT` 后更新、回滚即失效），未变更条目零 SQLite 查询直接跳过、`ordering` 小幅变更（≤32）增量 upsert/delete 并按需清理孤儿行。
+   - `Sources/Whisk/Entities/ClipboardItem.swift` / `History.swift` / `ContentCategory.swift`：10706 稀疏化 `detachingPersistedBlobs()` 并将 `Payload.readsAsCode(_:)` 限制在文本前 4,000 字符。
+   - `Sources/Whisk/App/Views/ItemCardView.swift`：使用 32 MiB 成本上限的 LRU 缩略图字典，未命中时走 `.userInitiated` 异步队列读微缩略图并解码（不阻塞主线程）；关窗改为保留首屏热卡片缩略图并裁掉滑过的旧缓存。
+   - `Sources/Whisk/Adapters/Controllers/ClipboardController.swift` / `Sources/Whisk/App/PanelController.swift`：10705 关窗保留 `HistoryPresenter` 轻量文字/高亮缓存（不含原图）与前 16 张热卡片状态，消除重开毛玻璃重建与全量文本重算；隐藏期仍暂停全量派生，新捕获图片时仅单独预热该张微缩略图。
+   - `Sources/Whisk/App/Views/LinkPreviewStore.swift`：10705 不再在关窗时强行清空 16 MiB 链接图 `NSCache`，并跟踪原有图标/封面标记，确保图像被系统缓存淘汰后可自动重新拉取而不会永久丢图。
 
 4. 构建 10703 的来源筛选与滚动
    - 顶部叠放最近三个来源应用，展开后横向排列，支持多选。重复复制时更新最近已知来源，保留原卡片标识和置顶状态。
@@ -38,8 +41,7 @@
 
 ### 已知问题
 
-- v1.0.7 在本地运行 Swift Testing；实际 RSS 对比尚未完成。
-- 低内存修改尚未做实际 RSS 对比，不能承诺解决约 700 MB 常驻占用。
+- 本机真实运行采样：10703 物理占用 865.1 MiB（峰值 931.9 MiB）；10706 连续运行约 18 小时后物理占用稳定在 169.4 MiB（峰值 184.3 MiB），平均 CPU 0.10%，数据库 654 MB / 3,695 条记录 / 569 张图片。不同使用场景与历史规模下数值会有所差异。
 - 正式包为 Ad Hoc 签名、未公证，macOS 可能拦截。
 - 独立试用包使用 `com.liuyicoder.whisk.trial`，普通构建仍使用 `com.nathanponcet.whisk`。
 
@@ -70,13 +72,16 @@
    - Added `Sources/Whisk/App/CopySoundFeedback.swift`.
    - Added `Sources/Whisk/Resources/CopySounds/` with 14 original short sounds and 3 Xiaomi nature sounds.
    - `ClipboardController` triggers the sound only after a new clipboard item is successfully recorded; it stays silent when recording is paused, the source is excluded, access is denied, or Whisk itself wrote to the clipboard.
-   - The setting is on by default, can be turned off, and offers 17 sounds with preview.
+   - The setting is on by default, can be turned off, and offers 17 sounds with preview. Starting in build 10707, Settings auditions call `preview(_:)` to stop any active sound so rapid switching plays immediately, while regular copies remain non-interrupting.
+   - Build 10706 eliminates copy sound lag: `CopySoundFeedback` uses preloaded, reused `AVAudioPlayer(data:)` instances (with a single rebuild retry on failure); `AppDelegate` switches to `0.08s` zero-tolerance polling with a `.latencyCritical` activity assertion while active and unmuted (returning to `0.25s` and releasing the assertion when paused or muted); `ClipboardController` caches `undoRetainedIDs` and plays the sound right after `store.save` before `refresh()`.
 
-3. Low-memory changes
+3. Low-memory and instant-open changes
    - `Sources/Whisk/App/Views/SourceAppStyle.swift`: source app icons are sampled at 32×32 before color extraction.
-   - `Sources/Whisk/App/Views/ItemCardView.swift`: thumbnail cache is capped at 32 MiB and only the first 24 cards are prewarmed.
-   - `Sources/Whisk/App/PanelController.swift`: cache is cleared when the history panel closes.
-   - `Sources/Whisk/Adapters/Gateways/SQLiteHistoryStore.swift`: history images are still loaded fully into memory; lazy loading is not implemented yet.
+   - `Sources/Whisk/Adapters/Gateways/SQLiteHistoryStore.swift`: images and RTF load on demand, changes are persisted incrementally, and undo content remains on disk. Build 10705 adds a nullable `image_thumb BLOB` column (max 480px; JPEG 0.80 when opaque, PNG when transparent) plus a dedicated `SQLITE_OPEN_READONLY` WAL reader connection with reused prepared statements to eliminate read/write lock contention. New images generate thumbnails on save; legacy rows are lazily or silently backfilled one at a time in the background. Build 10706 adds `PRAGMA cache_size = -16000` and in-memory `ContentFingerprint` / `OrderingEntry` caches (updated only after `COMMIT`, invalidated on rollback) to skip unchanged rows with zero SQLite reads, apply incremental `ordering` upsert/delete (for diffs up to 32), and clean up orphans conditionally.
+   - `Sources/Whisk/Entities/ClipboardItem.swift` / `History.swift` / `ContentCategory.swift`: build 10706 makes `detachingPersistedBlobs()` sparse and limits `Payload.readsAsCode(_:)` to the first 4,000 characters.
+   - `Sources/Whisk/App/Views/ItemCardView.swift`: uses a 32 MiB cost-bounded LRU thumbnail cache and loads misses asynchronously on a `.userInitiated` queue without blocking the main thread; closing trims scrolled-past entries while keeping the first-screen hot thumbnails.
+   - `Sources/Whisk/Adapters/Controllers/ClipboardController.swift` / `Sources/Whisk/App/PanelController.swift`: build 10705 retains the lightweight `HistoryPresenter` text/highlight cache and the first 16 hot cards on close to avoid glass layer rebuilds and full-history recomputation; background captures still skip full presentation and prewarm only a newly captured image thumbnail.
+   - `Sources/Whisk/App/Views/LinkPreviewStore.swift`: build 10705 stops clearing the 16 MiB link image `NSCache` on close and tracks whether a link originally had an icon/image so cache evictions recover cleanly.
 
 4. Source filters and scrolling in build 10703
    - The three most recent source apps expand into a horizontal multi-select list. Duplicate captures update the last known source while keeping the card identity and pin.
@@ -85,7 +90,7 @@
 ### Known issues
 
 - Version 1.0.7 was tested locally with Swift Testing.
-- No real RSS comparison has been done for the low-memory changes; they do not guarantee fixing the roughly 700 MB resident usage.
+- Local sampling: build 10703 reached 865.1 MiB physical footprint (peak 931.9 MiB); build 10706 after ~18 hours of uptime stabilized at 169.4 MiB (peak 184.3 MiB) with 0.10% average CPU on a 654 MB database (3,695 items / 569 images). Memory use varies with history and activity.
 - The release is ad hoc signed and not notarized; macOS may block it.
 - The trial uses `com.liuyicoder.whisk.trial`. Regular builds retain `com.nathanponcet.whisk`.
 

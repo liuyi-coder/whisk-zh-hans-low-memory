@@ -95,10 +95,10 @@ struct HistoryPanelView: View {
             }
         }
         .onAppear {
-            ItemCardView.prewarm(store.state.cards)
+            if store.panelIsVisible && !store.state.cards.isEmpty { ItemCardView.prewarm(store.state.cards) }
         }
         .onChange(of: store.state.cards) { _, cards in
-            ItemCardView.prewarm(cards)
+            if store.panelIsVisible && !cards.isEmpty { ItemCardView.prewarm(cards) }
         }
     }
 

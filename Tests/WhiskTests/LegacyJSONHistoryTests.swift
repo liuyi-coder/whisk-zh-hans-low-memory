@@ -39,7 +39,8 @@ enum LegacyHistoryFixture {
             case .image(let data):
                 entry.kind = "image"
                 entry.imageFile = "\(item.id.uuidString).png"
-                try data.write(to: blobsDirectory.appendingPathComponent("\(item.id.uuidString).png"))
+                try #require(data.inlineData).write(
+                    to: blobsDirectory.appendingPathComponent("\(item.id.uuidString).png"))
             case .fileReferences(let paths):
                 entry.kind = "files"
                 entry.files = paths

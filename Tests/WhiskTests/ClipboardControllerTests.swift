@@ -9,6 +9,47 @@ import Testing
         func record(_ state: HistoryViewState) { states.append(state) }
     }
 
+    @Test func sleeping_panel_captures_without_presenting_until_reopened() {
+        let board = ScriptedPasteboard()
+        let store = InMemoryHistoryStore()
+        store.stored = (0..<25).map { anItem(.text("item \($0)")) }
+        let spy = StateSpy()
+        let presenter = HistoryPresenter()
+        var capturedImageIDs: [UUID] = []
+        let controller = ClipboardController(
+            pasteboard: board, store: store, clock: FakeClock(),
+            presenter: presenter,
+            onBackgroundImageCaptured: { capturedImageIDs.append($0) },
+            logger: RecordingLogger(), present: spy.record)
+        controller.panelDidClose()
+        #expect(spy.last.cards.count == HistoryPresenter.hotCardLimit)
+        #expect(presenter.cachedPreviewCount == 25)
+        let count = spy.states.count
+        board.pendingSnapshots = [PasteboardSnapshot(payload: .text("while asleep"), source: nil)]
+        controller.pollTick()
+        #expect(spy.states.count == count)
+        #expect(capturedImageIDs.isEmpty)
+        #expect(store.stored.count == 26)
+        board.pendingSnapshots = [PasteboardSnapshot(payload: .image(Data([1, 2, 3])), source: nil)]
+        controller.pollTick()
+        #expect(spy.states.count == count)
+        #expect(capturedImageIDs.count == 1)
+        #expect(capturedImageIDs.first == store.stored.first?.id)
+        board.access = .denied
+        controller.pollTick()
+        #expect(spy.last.cards.isEmpty)
+        #expect(spy.last.accessPrompt != nil)
+        #expect(spy.last.accessWindow != .allowed)
+        board.access = .granted
+        controller.pollTick()
+        #expect(spy.last.accessPrompt == nil)
+        #expect(spy.last.accessWindow == .allowed)
+        #expect(spy.last.cards.count == HistoryPresenter.hotCardLimit)
+        controller.panelWillShow()
+        #expect(spy.last.cards.first?.id == capturedImageIDs.first)
+        #expect(spy.last.cards.count == 27)
+    }
+
     @Test func a_poll_tick_with_a_change_presents_the_new_card_first() {
         let pasteboard = ScriptedPasteboard()
         pasteboard.pendingSnapshots = [PasteboardSnapshot(payload: .text("fresh"), source: SourceApp(name: "Safari"))]
@@ -39,6 +80,31 @@ import Testing
 
         #expect(feedback.played == [.click])
         #expect(spy.last.cards.first?.preview == .text("fresh"))
+    }
+
+    @Test func copy_sound_fires_before_presenting_when_panel_is_visible() {
+        final class EventLog: @unchecked Sendable {
+            var recording = false
+            var events: [String] = []
+            func record(_ event: String) {
+                if recording { events.append(event) }
+            }
+        }
+        let pasteboard = ScriptedPasteboard()
+        let log = EventLog()
+        let controller = ClipboardController(
+            pasteboard: pasteboard, store: InMemoryHistoryStore(), clock: FakeClock(),
+            copySound: { _ in log.record("sound") },
+            logger: RecordingLogger(),
+            present: { _ in log.record("present") }
+        )
+        controller.applyCopySound(CopySoundSettings(isEnabled: true, option: .tick))
+        pasteboard.pendingSnapshots = [PasteboardSnapshot(payload: .text("urgent"), source: nil)]
+
+        log.recording = true
+        controller.pollTick()
+
+        #expect(log.events == ["sound", "present"])
     }
 
     @Test func turning_copy_sound_off_does_not_play_it() {

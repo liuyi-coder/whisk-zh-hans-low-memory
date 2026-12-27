@@ -20,6 +20,16 @@ import Testing
         #expect(Payload.text("#7D947").category == .text)
     }
 
+    @Test func reads_as_code_truncates_large_text_to_first_4000_characters() {
+        let longProse = String(repeating: "plain prose sentence without markers ", count: 4_000)
+        let codeHeader = "func compute() -> Int {\n    return api.run(1)\n}\n" + longProse
+        let codeTailOnly = longProse + "\nfunc compute() -> Int {\n    return api.run(1)\n}\n"
+
+        #expect(codeHeader.count > 100_000)
+        #expect(Payload.readsAsCode(codeHeader) == true)
+        #expect(Payload.readsAsCode(codeTailOnly) == false)
+    }
+
     @Test func every_common_color_notation_is_recognized() {
         #expect(Payload.text("#abc").category == .color)
         #expect(Payload.text("#abcd").category == .color)

@@ -1,4 +1,4 @@
-import AppKit
+import AVFoundation
 import Foundation
 
 /// The short copy confirmation sounds offered in Settings.
@@ -59,26 +59,109 @@ enum CopySoundOption: String, CaseIterable, Identifiable, Codable {
 /// playing is not interrupted by the next copy.
 final class CopySoundFeedback: @unchecked Sendable {
     private let lock = NSLock()
-    private var sound: NSSound?
+    private var cachedOption: CopySoundOption?
+    private var cachedData: Data?
+    private var player: AVAudioPlayer?
     private let bundle: Bundle
 
     init(bundle: Bundle = .main) {
         self.bundle = bundle
     }
 
-    func play(_ option: CopySoundOption) {
-        guard let url = Self.soundURL(for: option, in: bundle) else { return }
-
-        guard let next = NSSound(contentsOf: url, byReference: false) else { return }
+    /// Loads the selected sound into memory and prepares an audio player so
+    /// subsequent copy events trigger playback without disk I/O or decode lag.
+    func preload(_ option: CopySoundOption) {
         lock.lock()
-        if sound?.isPlaying == true {
+        let alreadyLoaded = cachedOption == option && player != nil && cachedData != nil
+        lock.unlock()
+        if alreadyLoaded { return }
+
+        guard let url = Self.soundURL(for: option, in: bundle),
+            let data = try? Data(contentsOf: url),
+            let prepared = try? AVAudioPlayer(data: data)
+        else { return }
+        prepared.prepareToPlay()
+
+        lock.lock()
+        if player?.isPlaying != true {
+            cachedOption = option
+            cachedData = data
+            player = prepared
+        }
+        lock.unlock()
+    }
+
+    /// Plays a sound from Settings, stopping any currently playing preview so
+    /// switching sounds rapidly always auditions the latest choice.
+    func preview(_ option: CopySoundOption) {
+        play(option, interrupting: true)
+    }
+
+    var activeOption: CopySoundOption? {
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedOption
+    }
+
+    func play(_ option: CopySoundOption, interrupting: Bool = false) {
+        lock.lock()
+        if interrupting {
+            player?.stop()
+        } else if player?.isPlaying == true {
             lock.unlock()
             return
         }
-        sound?.stop()
-        sound = next
+        var activePlayer: AVAudioPlayer?
+        var dataForRetry: Data?
+        if cachedOption == option, let cached = player {
+            activePlayer = cached
+            dataForRetry = cachedData
+        }
         lock.unlock()
-        next.play()
+
+        if let activePlayer {
+            activePlayer.currentTime = 0
+            if activePlayer.play() {
+                return
+            }
+            if let dataForRetry, let rebuilt = try? AVAudioPlayer(data: dataForRetry) {
+                rebuilt.prepareToPlay()
+                lock.lock()
+                if !interrupting, player?.isPlaying == true {
+                    lock.unlock()
+                    return
+                }
+                if interrupting {
+                    player?.stop()
+                }
+                cachedOption = option
+                cachedData = dataForRetry
+                player = rebuilt
+                lock.unlock()
+                _ = rebuilt.play()
+            }
+            return
+        }
+
+        guard let url = Self.soundURL(for: option, in: bundle),
+            let data = try? Data(contentsOf: url),
+            let next = try? AVAudioPlayer(data: data)
+        else { return }
+        next.prepareToPlay()
+
+        lock.lock()
+        if !interrupting, player?.isPlaying == true {
+            lock.unlock()
+            return
+        }
+        if interrupting {
+            player?.stop()
+        }
+        cachedOption = option
+        cachedData = data
+        player = next
+        lock.unlock()
+        _ = next.play()
     }
 
     /// SwiftPM copies processed resources into the bundle root. Resolve
@@ -106,8 +189,10 @@ final class CopySoundFeedback: @unchecked Sendable {
 
     func stop() {
         lock.lock()
-        sound?.stop()
-        sound = nil
+        player?.stop()
+        player = nil
+        cachedOption = nil
+        cachedData = nil
         lock.unlock()
     }
 }

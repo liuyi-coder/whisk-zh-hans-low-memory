@@ -9,7 +9,9 @@ struct EnforceRetention<Store: HistoryStore> {
         self.store = store
     }
 
-    func callAsFunction(_ history: History, policy: RetentionPolicy, now: Date) throws -> History {
+    func callAsFunction(_ history: History, policy: RetentionPolicy, now: Date, retaining retainedIDs: Set<UUID> = [])
+        throws -> History
+    {
         var next = History(items: history.items, capacity: policy.capacity)
         if let maxAge = policy.maxAge {
             next = next.removingUnpinned(olderThan: now.addingTimeInterval(-maxAge))
@@ -17,7 +19,7 @@ struct EnforceRetention<Store: HistoryStore> {
         // A capacity that merely changed is adopted without a write: only
         // the items decide whether the store has anything new to hold.
         guard next.items != history.items else { return next }
-        try store.save(next.items)
+        try store.save(next.items, retaining: retainedIDs)
         return next
     }
 }

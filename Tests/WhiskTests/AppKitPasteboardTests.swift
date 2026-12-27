@@ -157,7 +157,7 @@ import Testing
             Issue.record("expected an image")
             return
         }
-        #expect(normalized.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
+        #expect(normalized.inlineData?.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
     }
 
     @Test func a_board_holding_only_foreign_types_yields_nothing() {

@@ -83,6 +83,17 @@ struct History: Equatable {
         return next
     }
 
+    /// Drops inline image and RTF blobs that have already been persisted
+    /// externally, replacing only the entries that actually hold them.
+    func detachingPersistedBlobs() -> History {
+        guard items.contains(where: \.hasInlinePersistedBlobs) else { return self }
+        var next = self
+        for index in next.items.indices where next.items[index].hasInlinePersistedBlobs {
+            next.items[index] = next.items[index].detachingPersistedBlobs()
+        }
+        return next
+    }
+
     private mutating func evictOverflow() {
         var overflow = items.filter { !$0.isPinned }.count - capacity.value
         guard overflow > 0 else { return }

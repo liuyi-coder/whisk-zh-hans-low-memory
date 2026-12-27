@@ -5,7 +5,9 @@ import Foundation
 enum Payload: Equatable, Hashable {
     case text(String)
     case link(URL)
-    case image(Data)
+    case image(ImagePayload)
+
+    static func image(_ data: Data) -> Payload { .image(ImagePayload(data)) }
     case fileReferences([String])
 
     /// The text a paste-time transform can rewrite: what the card holds

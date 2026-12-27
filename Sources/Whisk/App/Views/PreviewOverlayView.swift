@@ -64,8 +64,12 @@ struct PreviewOverlayView: View {
         case .code(let text, let tokens):
             VStack(alignment: .leading, spacing: 8) {
                 ScrollView([.vertical, .horizontal]) {
-                    CodeTextView(text: card.expandedText ?? text, tokens: tokens, lineLimit: nil)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    CodeTextView(
+                        text: card.expandedText ?? text,
+                        tokens: card.expandedText.map { CodeHighlighter.tokens(in: $0, limit: 100_000) } ?? tokens,
+                        lineLimit: nil
+                    )
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 expandedNotice(for: card)
             }
@@ -87,8 +91,8 @@ struct PreviewOverlayView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-        case .image(let data):
-            if let image = NSImage(data: data) {
+        case .image(let reference):
+            if let data = ImageDataAccess.load(reference), let image = NSImage(data: data) {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)

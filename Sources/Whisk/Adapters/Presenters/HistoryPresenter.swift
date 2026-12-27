@@ -108,6 +108,20 @@ final class HistoryPresenter {
         previewCache.count
     }
 
+    func clearCaches() {
+        previewCache.removeAll()
+        timeCache.removeAll()
+        presentedIDs.removeAll()
+    }
+
+    static let hotCardLimit = 16
+
+    static func sleepingState(for access: PasteboardAccess, hotCards: [CardViewState] = []) -> HistoryViewState {
+        HistoryViewState(
+            cards: access == .granted ? hotCards : [], countLabel: "", query: "", selectedID: nil, filters: .empty,
+            accessPrompt: accessPrompt(for: access), accessWindow: accessWindow(for: access))
+    }
+
     func present(
         items: [ClipboardItem],
         query: String,
@@ -308,8 +322,8 @@ final class HistoryPresenter {
             return .text(item.category == .color ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value)
         case .link(let url):
             return .link(url)
-        case .image(let data):
-            return .image(data)
+        case .image(let image):
+            return .image(CardImage(id: item.id, inlineData: image.inlineData))
         case .fileReferences(let paths):
             return .files(paths)
         }
@@ -424,8 +438,8 @@ final class HistoryPresenter {
             }
         case .link(let url):
             return .link(url.absoluteString)
-        case .image(let data):
-            return .image(data)
+        case .image(let image):
+            return .image(CardImage(id: item.id, inlineData: image.inlineData))
         case .fileReferences(let paths):
             let names = paths.map { ($0 as NSString).lastPathComponent }
             return .files(
